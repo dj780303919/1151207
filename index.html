@@ -1,1 +1,1574 @@
-大家好，我是Aiden。
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>全台灣地震危險帶與軟質層地帶互動式 GIS 儀表板</title>
+    <!-- 載入 Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- 載入 Google Fonts: Inter & Noto Sans TC -->
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+TC:wght@400;500;700&display=swap" rel="stylesheet">
+    <!-- 載入 Phosphor Icons -->
+    <script src="https://unpkg.com/@phosphor-icons/web"></script>
+    <style>
+        body {
+            font-family: 'Inter', 'Noto Sans TC', sans-serif;
+            background-color: #0b1120;
+            color: #e2e8f0;
+            overflow-x: hidden;
+        }
+
+        /* 自訂捲軸樣式 */
+        ::-webkit-scrollbar {
+            width: 6px;
+            height: 6px;
+        }
+        ::-webkit-scrollbar-track {
+            background: #0f172a;
+        }
+        ::-webkit-scrollbar-thumb {
+            background: #334155;
+            border-radius: 3px;
+        }
+        ::-webkit-scrollbar-thumb:hover {
+            background: #475569;
+        }
+
+        /* 軟質層閃爍高亮動畫 */
+        @keyframes softSoilPulse {
+            0%, 100% {
+                opacity: 0.75;
+                filter: drop-shadow(0 0 6px rgba(245, 158, 11, 0.6));
+            }
+            50% {
+                opacity: 0.35;
+                filter: drop-shadow(0 0 2px rgba(245, 158, 11, 0.2));
+            }
+        }
+
+        .soft-soil-highlight {
+            animation: softSoilPulse 2s infinite ease-in-out;
+        }
+
+        /* 斷層懸停與選取特效 */
+        .fault-line {
+            cursor: pointer;
+            transition: stroke-width 0.2s ease, filter 0.2s ease;
+        }
+        .fault-line:hover, .fault-line.active-feature {
+            stroke-width: 4.5px !important;
+            filter: drop-shadow(0 0 8px rgba(239, 68, 68, 0.95));
+        }
+
+        /* 軟質層區域懸停與選取特效 */
+        .soft-zone {
+            cursor: pointer;
+            transition: opacity 0.2s ease, stroke 0.2s ease;
+        }
+        .soft-zone:hover, .soft-zone.active-feature {
+            stroke: #fbbf24 !important;
+            stroke-width: 2.5px !important;
+            opacity: 0.95 !important;
+        }
+
+        /* 縣市區塊互動 */
+        .county-shape {
+            cursor: pointer;
+            transition: fill 0.25s ease, stroke 0.2s ease;
+        }
+        .county-shape:hover {
+            filter: brightness(1.2);
+            stroke: #94a3b8;
+            stroke-width: 1.5px;
+        }
+        .county-shape.active-county {
+            stroke: #38bdf8 !important;
+            stroke-width: 2px !important;
+            filter: brightness(1.25);
+        }
+
+        /* GIS 網格背景 */
+        .gis-grid-bg {
+            background-image: 
+                linear-gradient(to right, rgba(51, 65, 85, 0.25) 1px, transparent 1px),
+                linear-gradient(to bottom, rgba(51, 65, 85, 0.25) 1px, transparent 1px);
+            background-size: 40px 40px;
+        }
+    </style>
+</head>
+<body class="min-h-screen flex flex-col">
+
+    <!-- 頂部導覽列 -->
+    <header class="bg-slate-900/95 border-b border-slate-800 px-4 py-3 flex flex-wrap items-center justify-between gap-3 z-20 shadow-lg">
+        <div class="flex items-center gap-3">
+            <div class="w-10 h-10 rounded-xl bg-gradient-to-br from-amber-500 to-red-600 flex items-center justify-center shadow-md shadow-red-950/50">
+                <i class="ph-bold ph-warning-octagon text-white text-2xl"></i>
+            </div>
+            <div>
+                <h1 class="text-base sm:text-lg font-bold tracking-wide text-white flex items-center gap-2">
+                    全台灣地震危險帶與軟質層地帶 GIS 系統
+                    <span class="hidden md:inline-block text-xs font-medium px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/30">
+                        地質與建築抗震評估版
+                    </span>
+                </h1>
+                <p class="text-xs text-slate-400">整合第一/二類活動斷層、土壤液化高潛勢軟弱土層與地震震區劃分</p>
+            </div>
+        </div>
+
+        <!-- 快速聚焦熱點區域按鈕群 -->
+        <div class="flex flex-wrap items-center gap-1.5 text-xs">
+            <span class="text-slate-400 mr-1 hidden sm:inline"><i class="ph ph-crosshair"></i> 快速聚焦：</span>
+            <button onclick="focusRegion('all')" class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition flex items-center gap-1">
+                <i class="ph ph-arrows-out"></i> 全台總覽
+            </button>
+            <button onclick="focusRegion('taipei')" class="px-2.5 py-1.5 rounded-lg bg-amber-950/60 hover:bg-amber-900/70 text-amber-300 border border-amber-700/50 transition">
+                大台北盆地軟質層
+            </button>
+            <button onclick="focusRegion('central')" class="px-2.5 py-1.5 rounded-lg bg-red-950/60 hover:bg-red-900/70 text-red-300 border border-red-800/50 transition">
+                中部斷層與盆地
+            </button>
+            <button onclick="focusRegion('jianan')" class="px-2.5 py-1.5 rounded-lg bg-amber-950/60 hover:bg-amber-900/70 text-amber-300 border border-amber-700/50 transition">
+                嘉南沖積平原
+            </button>
+            <button onclick="focusRegion('east')" class="px-2.5 py-1.5 rounded-lg bg-red-950/60 hover:bg-red-900/70 text-red-300 border border-red-800/50 transition">
+                花東縱谷斷層系
+            </button>
+        </div>
+    </header>
+
+    <!-- 主工作區：左側互動地圖 + 右側資訊儀表板 -->
+    <main class="flex-1 flex flex-col lg:flex-row overflow-hidden">
+
+        <!-- 左側/中央：互動式 SVG 台灣地圖畫布 -->
+        <section class="relative flex-1 min-h-[540px] lg:min-h-0 bg-slate-950 gis-grid-bg overflow-hidden select-none flex items-center justify-center" id="map-viewport">
+            
+            <!-- 左上角：圖層開關控制器 (Layer Toggle) -->
+            <div class="absolute top-4 left-4 z-10 bg-slate-900/90 backdrop-blur-md border border-slate-700/80 rounded-xl p-3.5 shadow-xl w-64 sm:w-72">
+                <div class="flex items-center justify-between mb-2.5 pb-2 border-b border-slate-800">
+                    <span class="text-xs font-bold uppercase tracking-wider text-slate-300 flex items-center gap-1.5">
+                        <i class="ph-bold ph-stack text-sky-400"></i> GIS 圖層與篩選控制
+                    </span>
+                    <button id="btn-pulse-soft" onclick="toggleSoftSoilPulse()" class="text-[11px] px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/40 hover:bg-amber-500/30 transition flex items-center gap-1" title="高亮閃爍標示軟質土層">
+                        <i class="ph-fill ph-sparkle"></i> 軟質層高亮
+                    </button>
+                </div>
+
+                <div class="space-y-2.5 text-xs">
+                    <!-- 圖層 1: 軟質層地帶 -->
+                    <label class="flex items-center justify-between cursor-pointer group">
+                        <div class="flex items-center gap-2">
+                            <input type="checkbox" id="layer-softsoil" checked onchange="toggleLayer('layer-softsoil-group', this.checked)" class="rounded bg-slate-800 border-slate-600 text-amber-500 focus:ring-amber-500">
+                            <span class="text-slate-200 group-hover:text-white font-medium">軟質層 / 土壤液化潛勢區</span>
+                        </div>
+                        <span class="w-4 h-4 rounded border border-amber-400 bg-amber-500/40 inline-block" style="background-image: repeating-linear-gradient(45deg, transparent, transparent 2px, rgba(251,191,36,0.6) 2px, rgba(251,191,36,0.6) 4px);"></span>
+                    </label>
+
+                    <!-- 圖層 2: 活動斷層帶 -->
+                    <label class="flex items-center justify-between cursor-pointer group">
+                        <div class="flex items-center gap-2">
+                            <input type="checkbox" id="layer-faults" checked onchange="toggleLayer('layer-faults-group', this.checked)" class="rounded bg-slate-800 border-slate-600 text-red-500 focus:ring-red-500">
+                            <span class="text-slate-200 group-hover:text-white font-medium">第一 / 二類活動斷層帶</span>
+                        </div>
+                        <span class="w-5 h-1 bg-red-500 rounded-full inline-block shadow-[0_0_6px_#ef4444]"></span>
+                    </label>
+
+                    <!-- 圖層 3: 地震震區分級著色 -->
+                    <label class="flex items-center justify-between cursor-pointer group">
+                        <div class="flex items-center gap-2">
+                            <input type="checkbox" id="layer-seismic-zone" checked onchange="toggleSeismicZoneColor(this.checked)" class="rounded bg-slate-800 border-slate-600 text-sky-500 focus:ring-sky-500">
+                            <span class="text-slate-200 group-hover:text-white font-medium">震度分區著色 (震甲/震乙)</span>
+                        </div>
+                        <span class="flex gap-0.5">
+                            <span class="w-2.5 h-3.5 rounded-sm bg-rose-900/80 border border-rose-500/50"></span>
+                            <span class="w-2.5 h-3.5 rounded-sm bg-slate-700 border border-slate-500/50"></span>
+                        </span>
+                    </label>
+
+                    <!-- 圖層 4: 縣市與地標名稱 -->
+                    <label class="flex items-center justify-between cursor-pointer group">
+                        <div class="flex items-center gap-2">
+                            <input type="checkbox" id="layer-labels" checked onchange="toggleLayer('layer-labels-group', this.checked)" class="rounded bg-slate-800 border-slate-600 text-sky-500 focus:ring-sky-500">
+                            <span class="text-slate-200 group-hover:text-white font-medium">縣市與重點軟質區標籤</span>
+                        </div>
+                        <span class="text-[10px] text-slate-400 font-mono">ABC</span>
+                    </label>
+                </div>
+            </div>
+
+            <!-- 左下角：地圖圖例 (Legend) -->
+            <div class="absolute bottom-4 left-4 z-10 bg-slate-900/90 backdrop-blur-md border border-slate-700/80 rounded-xl p-3 shadow-xl max-w-[280px] sm:max-w-xs text-xs">
+                <div class="font-bold text-slate-300 mb-2 flex items-center gap-1.5">
+                    <i class="ph-bold ph-map-trifold text-amber-400"></i> 圖例說明 (點擊地圖物件檢視詳情)
+                </div>
+                <div class="grid grid-cols-1 gap-1.5 text-[11px] text-slate-300">
+                    <div class="flex items-center gap-2">
+                        <span class="w-6 h-3.5 rounded shrink-0 border border-amber-400 bg-amber-500/40" style="background-image: repeating-linear-gradient(45deg, transparent, transparent 2px, rgba(251,191,36,0.7) 2px, rgba(251,191,36,0.7) 4px);"></span>
+                        <span><strong class="text-amber-300">軟質層地帶</strong>：沖積平原、盆地場址效應與土壤液化高潛勢區</span>
+                    </div>
+                    <div class="flex items-center gap-2">
+                        <span class="w-6 h-0.5 bg-red-500 shrink-0 shadow-[0_0_5px_#ef4444]"></span>
+                        <span><strong class="text-red-400">第一類活動斷層</strong>：全新世(一萬年內)曾活動，錯動風險極高</span>
+                    </div>
+                    <div class="flex items-center gap-2">
+                        <span class="w-6 h-0.5 border-t-2 border-dashed border-orange-400 shrink-0"></span>
+                        <span><strong class="text-orange-300">第二類活動斷層</strong>：更新世晚期(十萬年內)曾活動</span>
+                    </div>
+                    <div class="flex items-center gap-2 pt-1 border-t border-slate-800">
+                        <span class="w-3.5 h-3.5 rounded bg-rose-950 border border-rose-700 shrink-0"></span>
+                        <span><strong>震甲區</strong> (強震高頻率帶)</span>
+                        <span class="w-3.5 h-3.5 rounded bg-slate-800 border border-slate-600 shrink-0 ml-1"></span>
+                        <span><strong>震乙區</strong> (一般震區)</span>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 右下角：縮放與平移控制鈕 -->
+            <div class="absolute bottom-4 right-4 z-10 flex flex-col gap-1.5 bg-slate-900/90 backdrop-blur-md border border-slate-700/80 rounded-xl p-1.5 shadow-xl">
+                <button onclick="zoomMap(1.25)" class="w-9 h-9 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 flex items-center justify-center transition" title="放大">
+                    <i class="ph-bold ph-plus"></i>
+                </button>
+                <button onclick="zoomMap(0.8)" class="w-9 h-9 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 flex items-center justify-center transition" title="縮小">
+                    <i class="ph-bold ph-minus"></i>
+                </button>
+                <button onclick="focusRegion('all')" class="w-9 h-9 rounded-lg bg-slate-800 hover:bg-slate-700 text-sky-400 flex items-center justify-center transition" title="重置視角">
+                    <i class="ph-bold ph-arrows-in-cardinal"></i>
+                </button>
+            </div>
+
+            <!-- 浮動提示框 (Tooltip) -->
+            <div id="map-tooltip" class="pointer-events-none fixed z-50 hidden bg-slate-900/95 text-white text-xs px-3 py-2 rounded-lg border border-slate-600 shadow-2xl backdrop-blur-sm max-w-xs">
+                <div id="tooltip-title" class="font-bold text-amber-300 mb-0.5"></div>
+                <div id="tooltip-desc" class="text-slate-300 text-[11px]"></div>
+            </div>
+
+            <!-- 台灣互動式 SVG 向量地圖 -->
+            <svg id="taiwan-svg" viewBox="0 0 600 820" class="w-full h-full cursor-grab active:cursor-grabbing">
+                <defs>
+                    <!-- 軟質層斜線網格 Pattern (高潛勢區) -->
+                    <pattern id="softSoilPattern" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+                        <rect width="8" height="8" fill="rgba(245, 158, 11, 0.28)" />
+                        <line x1="0" y1="0" x2="0" y2="8" stroke="rgba(251, 191, 36, 0.85)" stroke-width="2.5" />
+                    </pattern>
+
+                    <!-- 軟質層盆地效應點狀網格 Pattern -->
+                    <pattern id="basinPattern" width="10" height="10" patternUnits="userSpaceOnUse">
+                        <rect width="10" height="10" fill="rgba(234, 88, 12, 0.35)" />
+                        <circle cx="3" cy="3" r="1.5" fill="rgba(253, 224, 71, 0.9)" />
+                        <circle cx="8" cy="8" r="1.5" fill="rgba(251, 146, 60, 0.9)" />
+                    </pattern>
+
+                    <!-- 發光濾鏡 -->
+                    <filter id="glowRed" x="-20%" y="-20%" width="140%" height="140%">
+                        <feGaussianBlur stdDeviation="2.5" result="blur" />
+                        <feComposite in="SourceGraphic" in2="blur" operator="over" />
+                    </filter>
+                </defs>
+
+                <!-- 可縮放與平移的視圖群組 -->
+                <g id="map-transform-group">
+                    
+                    <!-- 經緯度參考線 -->
+                    <g stroke="rgba(148, 163, 184, 0.1)" stroke-width="1" stroke-dasharray="4 4">
+                        <line x1="50" y1="180" x2="560" y2="180" />
+                        <text x="55" y="175" fill="rgba(148, 163, 184, 0.35)" font-size="9">25°00'N (北回歸線以北)</text>
+                        <line x1="50" y1="455" x2="560" y2="455" />
+                        <text x="55" y="450" fill="rgba(148, 163, 184, 0.35)" font-size="9">23°30'N 北回歸線</text>
+                        <line x1="50" y1="710" x2="560" y2="710" />
+                        <text x="55" y="705" fill="rgba(148, 163, 184, 0.35)" font-size="9">22°00'N</text>
+                    </g>
+
+                    <!-- 離島框線區 (金門、馬祖) -->
+                    <g id="offshore-boxes" stroke="#334155" stroke-width="1" fill="rgba(15, 23, 42, 0.6)">
+                        <!-- 馬祖框 -->
+                        <rect x="45" y="45" width="95" height="80" rx="8" stroke-dasharray="3 3" />
+                        <text x="53" y="62" fill="#94a3b8" font-size="10" stroke="none">連江縣 (馬祖)</text>
+                        <!-- 金門框 -->
+                        <rect x="45" y="145" width="105" height="85" rx="8" stroke-dasharray="3 3" />
+                        <text x="53" y="162" fill="#94a3b8" font-size="10" stroke="none">金門縣</text>
+                    </g>
+
+                    <!-- 第一層：台灣本島與離島縣市幾何輪廓 -->
+                    <g id="layer-counties-group" stroke="#475569" stroke-width="1.2">
+                        <!-- 基隆市 -->
+                        <path id="county-keelung" data-id="keelung" class="county-shape" data-zone="B"
+                            d="M448,108 L466,114 L462,126 L444,122 Z" fill="#1e293b" />
+                        <!-- 台北市 -->
+                        <path id="county-taipei" data-id="taipei" class="county-shape" data-zone="B"
+                            d="M425,112 L448,108 L444,122 L446,138 L428,142 L422,126 Z" fill="#1e293b" />
+                        <!-- 新北市 -->
+                        <path id="county-newtaipei" data-id="newtaipei" class="county-shape" data-zone="B"
+                            d="M412,98 L442,95 L485,118 L495,138 L465,158 L435,172 L405,155 L392,132 L405,112 Z" fill="#1e293b" />
+                        <!-- 桃園市 -->
+                        <path id="county-taoyuan" data-id="taoyuan" class="county-shape" data-zone="B"
+                            d="M365,126 L405,112 L392,132 L405,155 L415,182 L385,192 L362,162 L352,142 Z" fill="#1e293b" />
+                        <!-- 新竹縣市 -->
+                        <path id="county-hsinchu" data-id="hsinchu" class="county-shape" data-zone="A"
+                            d="M335,160 L362,162 L385,192 L392,222 L355,232 L332,205 L325,180 Z" fill="#3b1822" />
+                        <!-- 苗栗縣 -->
+                        <path id="county-miaoli" data-id="miaoli" class="county-shape" data-zone="A"
+                            d="M312,202 L332,205 L355,232 L372,258 L325,272 L295,252 L302,222 Z" fill="#3b1822" />
+                        <!-- 台中市 -->
+                        <path id="county-taichung" data-id="taichung" class="county-shape" data-zone="A"
+                            d="M282,252 L325,272 L372,258 L402,278 L385,312 L315,315 L272,295 L268,272 Z" fill="#3b1822" />
+                        <!-- 彰化縣 -->
+                        <path id="county-changhua" data-id="changhua" class="county-shape" data-zone="A"
+                            d="M255,295 L272,295 L302,315 L298,358 L248,355 L242,325 Z" fill="#3b1822" />
+                        <!-- 南投縣 -->
+                        <path id="county-nantou" data-id="nantou" class="county-shape" data-zone="A"
+                            d="M302,315 L385,312 L395,365 L378,415 L322,412 L298,358 Z" fill="#3b1822" />
+                        <!-- 雲林縣 -->
+                        <path id="county-yunlin" data-id="yunlin" class="county-shape" data-zone="A"
+                            d="M235,355 L298,358 L305,402 L232,405 L224,380 Z" fill="#3b1822" />
+                        <!-- 嘉義縣市 -->
+                        <path id="county-chiayi" data-id="chiayi" class="county-shape" data-zone="A"
+                            d="M228,405 L305,402 L338,415 L345,455 L285,462 L224,452 L218,428 Z" fill="#3b1822" />
+                        <!-- 台南市 -->
+                        <path id="county-tainan" data-id="tainan" class="county-shape" data-zone="A"
+                            d="M218,452 L285,462 L305,505 L278,542 L222,538 L208,495 Z" fill="#3b1822" />
+                        <!-- 高雄市 -->
+                        <path id="county-kaohsiung" data-id="kaohsiung" class="county-shape" data-zone="A"
+                            d="M222,538 L278,542 L305,505 L345,455 L368,485 L335,555 L292,585 L268,632 L245,622 L232,575 Z" fill="#3b1822" />
+                        <!-- 屏東縣 -->
+                        <path id="county-pingtung" data-id="pingtung" class="county-shape" data-zone="A"
+                            d="M268,632 L292,585 L335,555 L352,615 L345,695 L325,755 L302,752 L292,695 L272,658 Z" fill="#3b1822" />
+                        <!-- 宜蘭縣 -->
+                        <path id="county-yilan" data-id="yilan" class="county-shape" data-zone="A"
+                            d="M435,172 L465,158 L495,138 L488,185 L478,225 L435,248 L402,278 L385,222 L415,182 Z" fill="#3b1822" />
+                        <!-- 花蓮縣 -->
+                        <path id="county-hualien" data-id="hualien" class="county-shape" data-zone="A"
+                            d="M402,278 L435,248 L478,225 L465,315 L445,415 L425,478 L378,455 L378,415 L395,365 L385,312 Z" fill="#3b1822" />
+                        <!-- 台東縣 -->
+                        <path id="county-taitung" data-id="taitung" class="county-shape" data-zone="A"
+                            d="M378,455 L425,478 L412,545 L382,615 L352,685 L345,695 L352,615 L335,555 L368,485 Z" fill="#3b1822" />
+
+                        <!-- 澎湖群島 -->
+                        <g id="county-penghu" data-id="penghu" class="county-shape" data-zone="B">
+                            <path d="M135,415 L148,412 L152,428 L138,432 Z" fill="#1e293b" />
+                            <path d="M126,436 L136,435 L135,446 L125,444 Z" fill="#1e293b" />
+                            <path d="M132,462 L140,460 L139,470 L130,468 Z" fill="#1e293b" />
+                        </g>
+                        <!-- 金門 -->
+                        <path id="county-kinmen" data-id="kinmen" class="county-shape" data-zone="B"
+                            d="M72,182 L105,178 L118,192 L102,206 L75,202 L65,190 Z" fill="#1e293b" />
+                        <!-- 馬祖 -->
+                        <g id="county-matsu" data-id="matsu" class="county-shape" data-zone="B">
+                            <path d="M75,85 L92,82 L94,92 L76,94 Z" fill="#1e293b" />
+                            <path d="M102,75 L114,74 L115,82 L103,83 Z" fill="#1e293b" />
+                        </g>
+                        <!-- 綠島與蘭嶼 -->
+                        <circle id="county-greenisland" data-id="taitung" class="county-shape" data-zone="A" cx="445" cy="575" r="5" fill="#3b1822" />
+                        <path id="county-orchid" data-id="taitung" class="county-shape" data-zone="A" d="M432,665 L444,668 L442,680 L430,676 Z" fill="#3b1822" />
+                    </g>
+
+                    <!-- 第二層：軟質層地帶 (土壤液化高潛勢區 / 盆地與沖積平原軟弱土層) -->
+                    <g id="layer-softsoil-group" class="soft-soil-highlight">
+                        
+                        <!-- 1. 台北盆地軟質層 (三重、蘆洲、社子、大安、松山、信義、新莊、板橋) -->
+                        <path id="soft-taipei" data-id="soft_taipei" class="soft-zone"
+                            d="M416,115 C428,110 445,114 447,126 C449,138 436,146 422,144 C410,142 406,125 416,115 Z"
+                            fill="url(#basinPattern)" stroke="#fbbf24" stroke-width="1.8" />
+
+                        <!-- 2. 宜蘭蘭陽平原沖積扇軟質層 -->
+                        <path id="soft-yilan" data-id="soft_yilan" class="soft-zone"
+                            d="M452,175 L488,168 L480,215 L448,208 C442,195 445,182 452,175 Z"
+                            fill="url(#softSoilPattern)" stroke="#f59e0b" stroke-width="1.5" />
+
+                        <!-- 3. 台中盆地與大甲溪/烏溪沖積平原軟質層 -->
+                        <path id="soft-taichung" data-id="soft_taichung" class="soft-zone"
+                            d="M272,262 L318,266 L324,306 L282,310 L264,290 Z"
+                            fill="url(#basinPattern)" stroke="#fbbf24" stroke-width="1.5" />
+
+                        <!-- 4. 彰化濁水溪沖積扇與沿海軟質層 -->
+                        <path id="soft-changhua" data-id="soft_changhua" class="soft-zone"
+                            d="M248,302 L288,308 L286,356 L242,354 L240,326 Z"
+                            fill="url(#softSoilPattern)" stroke="#f59e0b" stroke-width="1.5" />
+
+                        <!-- 5. 嘉南平原廣大沖積軟質層 (雲林、嘉義、台南沿海與內陸) -->
+                        <path id="soft-jianan" data-id="soft_jianan" class="soft-zone"
+                            d="M232,358 L278,360 L275,455 L266,532 L222,534 L212,485 L220,425 Z"
+                            fill="url(#softSoilPattern)" stroke="#fbbf24" stroke-width="1.8" />
+
+                        <!-- 6. 高屏溪沖積平原與高雄港區軟質層 -->
+                        <path id="soft-kaoping" data-id="soft_kaoping" class="soft-zone"
+                            d="M236,568 L282,562 L306,588 L302,652 L272,650 L248,615 Z"
+                            fill="url(#softSoilPattern)" stroke="#f59e0b" stroke-width="1.5" />
+
+                        <!-- 7. 花東縱谷沖積軟質層帶 -->
+                        <path id="soft-huatung" data-id="soft_huatung" class="soft-zone"
+                            d="M446,255 L458,258 L422,465 L392,555 L380,550 L408,460 Z"
+                            fill="url(#softSoilPattern)" stroke="#f59e0b" stroke-width="1.3" />
+                    </g>
+
+                    <!-- 第三層：台灣主要活動斷層帶 (第一類實線、第二類虛線) -->
+                    <g id="layer-faults-group" fill="none" stroke-linecap="round">
+                        
+                        <!-- 1. 山腳斷層 (大台北西緣) -->
+                        <path id="fault-shanjiao" data-id="fault_shanjiao" class="fault-line"
+                            d="M422,102 L414,122 L406,144"
+                            stroke="#ef4444" stroke-width="3" filter="url(#glowRed)" />
+
+                        <!-- 2. 湖口斷層 & 新竹斷層 -->
+                        <path id="fault-hukou" data-id="fault_hukou" class="fault-line"
+                            d="M378,154 L346,168"
+                            stroke="#fb923c" stroke-width="2.5" stroke-dasharray="5 4" />
+                        <path id="fault-hsinchu" data-id="fault_hsinchu" class="fault-line"
+                            d="M358,182 L334,192"
+                            stroke="#ef4444" stroke-width="2.8" />
+
+                        <!-- 3. 獅潭斷層 & 神卓山斷層 (苗栗) -->
+                        <path id="fault-shitan" data-id="fault_shitan" class="fault-line"
+                            d="M342,208 L328,244"
+                            stroke="#ef4444" stroke-width="2.8" />
+
+                        <!-- 4. 大甲斷層 & 彰化斷層 (台中/彰化西側) -->
+                        <path id="fault-changhua" data-id="fault_changhua" class="fault-line"
+                            d="M286,262 L282,298 L285,348"
+                            stroke="#ef4444" stroke-width="3" />
+
+                        <!-- 5. 車籠埔斷層 (921大地震主斷層) -->
+                        <path id="fault-chelungpu" data-id="fault_chelungpu" class="fault-line"
+                            d="M316,258 L312,298 L308,342 L302,368"
+                            stroke="#ef4444" stroke-width="3.4" filter="url(#glowRed)" />
+
+                        <!-- 6. 梅山斷層 (嘉義) -->
+                        <path id="fault-meishan" data-id="fault_meishan" class="fault-line"
+                            d="M256,412 L292,406"
+                            stroke="#ef4444" stroke-width="3.2" filter="url(#glowRed)" />
+
+                        <!-- 7. 觸口斷層 & 口宵里斷層 (嘉南山麓) -->
+                        <path id="fault-chukou" data-id="fault_chukou" class="fault-line"
+                            d="M298,415 L292,458 L286,496"
+                            stroke="#ef4444" stroke-width="3" />
+
+                        <!-- 8. 後甲里斷層 & 新化斷層 (台南都會區) -->
+                        <path id="fault-xinhua" data-id="fault_xinhua" class="fault-line"
+                            d="M242,504 L274,498"
+                            stroke="#ef4444" stroke-width="3" />
+                        <path id="fault-houjiali" data-id="fault_houjiali" class="fault-line"
+                            d="M234,512 L232,530"
+                            stroke="#fb923c" stroke-width="2.5" stroke-dasharray="4 4" />
+
+                        <!-- 9. 旗山斷層 & 潮州斷層 (高屏地區) -->
+                        <path id="fault-qishan" data-id="fault_qishan" class="fault-line"
+                            d="M294,524 L274,568 L262,596"
+                            stroke="#ef4444" stroke-width="2.8" />
+                        <path id="fault-chaozhou" data-id="fault_chaozhou" class="fault-line"
+                            d="M312,566 L308,632 L304,678"
+                            stroke="#fb923c" stroke-width="2.6" stroke-dasharray="5 4" />
+
+                        <!-- 10. 恆春斷層 -->
+                        <path id="fault-hengchun" data-id="fault_hengchun" class="fault-line"
+                            d="M312,712 L316,746"
+                            stroke="#ef4444" stroke-width="2.8" />
+
+                        <!-- 11. 花東縱谷斷層系 (米崙、嶺頂、瑞穗、池上、利吉斷層) -->
+                        <path id="fault-milun" data-id="fault_huatung" class="fault-line"
+                            d="M466,248 L462,272"
+                            stroke="#ef4444" stroke-width="3.2" filter="url(#glowRed)" />
+                        <path id="fault-huatung-main" data-id="fault_huatung" class="fault-line"
+                            d="M456,282 L438,375 L418,465 L396,545 L382,585"
+                            stroke="#ef4444" stroke-width="3.5" filter="url(#glowRed)" />
+                    </g>
+
+                    <!-- 第四層：文字與重要軟質區標記標籤 -->
+                    <g id="layer-labels-group" font-family="'Noto Sans TC', sans-serif" pointer-events="none">
+                        <!-- 縣市名稱 -->
+                        <text x="456" y="104" fill="#cbd5e1" font-size="9">基隆</text>
+                        <text x="427" y="126" fill="#fef08a" font-size="10" font-weight="bold">台北</text>
+                        <text x="448" y="148" fill="#cbd5e1" font-size="10">新北</text>
+                        <text x="372" y="148" fill="#cbd5e1" font-size="10">桃園</text>
+                        <text x="342" y="192" fill="#cbd5e1" font-size="10">新竹</text>
+                        <text x="315" y="236" fill="#cbd5e1" font-size="10">苗栗</text>
+                        <text x="310" y="292" fill="#cbd5e1" font-size="11" font-weight="bold">台中</text>
+                        <text x="256" y="335" fill="#cbd5e1" font-size="10">彰化</text>
+                        <text x="336" y="365" fill="#cbd5e1" font-size="11">南投</text>
+                        <text x="252" y="385" fill="#cbd5e1" font-size="10">雲林</text>
+                        <text x="262" y="438" fill="#cbd5e1" font-size="10">嘉義</text>
+                        <text x="242" y="498" fill="#cbd5e1" font-size="11" font-weight="bold">台南</text>
+                        <text x="276" y="568" fill="#cbd5e1" font-size="11" font-weight="bold">高雄</text>
+                        <text x="315" y="645" fill="#cbd5e1" font-size="11">屏東</text>
+                        <text x="452" y="196" fill="#cbd5e1" font-size="10">宜蘭</text>
+                        <text x="415" y="365" fill="#cbd5e1" font-size="11">花蓮</text>
+                        <text x="372" y="535" fill="#cbd5e1" font-size="11">台東</text>
+                        <text x="122" y="405" fill="#94a3b8" font-size="9">澎湖</text>
+
+                        <!-- 重點軟質層提示氣泡標籤 -->
+                        <g transform="translate(335, 92)">
+                            <rect x="0" y="0" width="76" height="18" rx="4" fill="rgba(180, 83, 9, 0.9)" stroke="#fbbf24" stroke-width="0.8" />
+                            <text x="38" y="12" text-anchor="middle" fill="#fef3c7" font-size="9" font-weight="bold">台北盆地軟質層</text>
+                        </g>
+                        <g transform="translate(152, 462)">
+                            <rect x="0" y="0" width="76" height="18" rx="4" fill="rgba(180, 83, 9, 0.9)" stroke="#fbbf24" stroke-width="0.8" />
+                            <text x="38" y="12" text-anchor="middle" fill="#fef3c7" font-size="9" font-weight="bold">嘉南軟弱沖積層</text>
+                        </g>
+                        <g transform="translate(168, 595)">
+                            <rect x="0" y="0" width="76" height="18" rx="4" fill="rgba(180, 83, 9, 0.9)" stroke="#fbbf24" stroke-width="0.8" />
+                            <text x="38" y="12" text-anchor="middle" fill="#fef3c7" font-size="9" font-weight="bold">高屏沖積平原區</text>
+                        </g>
+                    </g>
+
+                </g>
+            </svg>
+        </section>
+
+        <!-- 右側：地質風險詳情與不動產抗震評估面板 -->
+        <aside class="w-full lg:w-[430px] xl:w-[460px] bg-slate-900 border-t lg:border-t-0 lg:border-l border-slate-800 flex flex-col max-h-[65vh] lg:max-h-screen">
+            
+            <!-- 頂部分頁切換按鈕 -->
+            <div class="flex border-b border-slate-800 bg-slate-950/60 p-1.5 gap-1">
+                <button id="tab-detail" onclick="switchSideTab('detail')" class="flex-1 py-2 px-3 rounded-lg text-xs font-bold bg-slate-800 text-white shadow flex items-center justify-center gap-1.5 transition">
+                    <i class="ph-bold ph-file-magnifying-glass text-sky-400"></i> 區域地質與購屋評估
+                </button>
+                <button id="tab-summary" onclick="switchSideTab('summary')" class="flex-1 py-2 px-3 rounded-lg text-xs font-bold text-slate-400 hover:text-slate-200 hover:bg-slate-800/50 flex items-center justify-center gap-1.5 transition">
+                    <i class="ph-bold ph-list-dashes text-amber-400"></i> 全台軟質層與斷層一覽
+                </button>
+            </div>
+
+            <!-- 分頁 1：詳細評估報告 -->
+            <div id="panel-detail" class="flex-1 overflow-y-auto p-4 sm:p-5 space-y-4">
+                
+                <!-- 標題與標籤區 -->
+                <div class="bg-slate-800/60 border border-slate-700/80 rounded-xl p-4">
+                    <div class="flex items-start justify-between gap-2 mb-2">
+                        <span id="info-category-badge" class="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/40">
+                            軟質層高潛勢區 / 盆地場址效應
+                        </span>
+                        <span id="info-seismic-zone" class="text-[11px] font-semibold px-2 py-0.5 rounded bg-slate-700 text-slate-200">
+                            地震乙區 (盆地放大效應)
+                        </span>
+                    </div>
+                    <h2 id="info-title" class="text-lg sm:text-xl font-bold text-white mb-1">
+                        台北盆地軟質土層帶
+                    </h2>
+                    <p id="info-subtitle" class="text-xs text-slate-400">
+                        涵蓋範圍：三重、蘆洲、社子、新莊、板橋、大安、松山、信義、內湖等沖積層
+                    </p>
+                </div>
+
+                <!-- 關鍵風險指標卡片 (2欄) -->
+                <div class="grid grid-cols-2 gap-3">
+                    <div class="bg-slate-950/70 border border-slate-800 rounded-xl p-3">
+                        <div class="text-[11px] text-slate-400 mb-1 flex items-center gap-1">
+                            <i class="ph-fill ph-waves text-amber-400"></i> 軟質層 / 液化潛勢
+                        </div>
+                        <div id="info-soft-risk" class="text-sm font-bold text-amber-400">
+                            高潛勢 (深厚沖積層)
+                        </div>
+                    </div>
+                    <div class="bg-slate-950/70 border border-slate-800 rounded-xl p-3">
+                        <div class="text-[11px] text-slate-400 mb-1 flex items-center gap-1">
+                            <i class="ph-fill ph-activity text-red-400"></i> 鄰近活動斷層
+                        </div>
+                        <div id="info-fault-near" class="text-sm font-bold text-red-400">
+                            山腳斷層 (第一類)
+                        </div>
+                    </div>
+                </div>
+
+                <!-- 地質成因與震波特性 -->
+                <div class="bg-slate-800/40 border border-slate-800 rounded-xl p-4 space-y-2">
+                    <h3 class="text-xs font-bold uppercase tracking-wider text-sky-400 flex items-center gap-1.5">
+                        <i class="ph-bold ph-layers"></i> 地質構造與地震波特性
+                    </h3>
+                    <p id="info-geology" class="text-xs sm:text-sm text-slate-300 leading-relaxed">
+                        台北盆地由松山層（粉土、黏土與疏鬆砂層交錯，厚度可達 40~60 公尺）及景美礫石層構成。地震波傳入鬆軟土層時會產生「盆地場址效應」，導致震波振幅放大、搖晃時間拉長，中高樓層（約 10~20 層）易產生共振現象，且高地下水位砂土層具土壤液化風險。
+                    </p>
+                </div>
+
+                <!-- 不動產與建築抗震檢核重點 (實務條列) -->
+                <div class="bg-gradient-to-b from-slate-800/70 to-slate-900 border border-amber-500/30 rounded-xl p-4 space-y-2.5">
+                    <h3 class="text-xs font-bold uppercase tracking-wider text-amber-300 flex items-center gap-1.5">
+                        <i class="ph-bold ph-buildings"></i> 不動產 / 購屋抗震檢核建議
+                    </h3>
+                    <ul id="info-checklist" class="space-y-2 text-xs text-slate-200">
+                        <li class="flex items-start gap-2">
+                            <i class="ph-fill ph-check-circle text-emerald-400 text-sm shrink-0 mt-0.5"></i>
+                            <span><strong>查詢土壤液化潛勢圖：</strong>至經濟部地質調查及礦業管理中心輸入門牌，確認基地是否位於「紅色高潛勢區」。</span>
+                        </li>
+                        <li class="flex items-start gap-2">
+                            <i class="ph-fill ph-check-circle text-emerald-400 text-sm shrink-0 mt-0.5"></i>
+                            <span><strong>地下室與基礎工法：</strong>軟質層區域優先選擇開挖地下 3 層以上（利用建築載重抵銷浮力）、施作連續壁並將基樁打入下方「景美礫石層」或岩盤之建築。</span>
+                        </li>
+                        <li class="flex items-start gap-2">
+                            <i class="ph-fill ph-check-circle text-emerald-400 text-sm shrink-0 mt-0.5"></i>
+                            <span><strong>建造年份篩選：</strong>優先考量 <strong>1999 年（921 震後）或 2003 年後</strong>取得建照之建物，其耐震設計規範已大幅提高地表加速度標準。</span>
+                        </li>
+                        <li class="flex items-start gap-2">
+                            <i class="ph-fill ph-check-circle text-emerald-400 text-sm shrink-0 mt-0.5"></i>
+                            <span><strong>避開軟弱底層結構：</strong>檢視 1 樓是否為挑高大廳、騎樓或牆體過少（軟腳蝦效應），在盆地放大效應下底層剪力集中風險較高。</span>
+                        </li>
+                    </ul>
+                </div>
+
+            </div>
+
+            <!-- 分頁 2：全台重點軟質層與斷層一覽表 -->
+            <div id="panel-summary" class="hidden flex-1 overflow-y-auto p-4 space-y-4">
+                
+                <div>
+                    <h3 class="text-xs font-bold text-amber-400 uppercase tracking-wider mb-2 flex items-center gap-1.5">
+                        <i class="ph-fill ph-warning-circle"></i> 全台六大軟質土層 / 液化高潛勢區
+                    </h3>
+                    <div class="space-y-2" id="summary-soft-list">
+                        <!-- 由 JS 動態生成快速點擊卡片 -->
+                    </div>
+                </div>
+
+                <div class="pt-2 border-t border-slate-800">
+                    <h3 class="text-xs font-bold text-red-400 uppercase tracking-wider mb-2 flex items-center gap-1.5">
+                        <i class="ph-fill ph-lightning"></i> 全台主要第一類高風險活動斷層
+                    </h3>
+                    <div class="space-y-2" id="summary-fault-list">
+                        <!-- 由 JS 動態生成快速點擊卡片 -->
+                    </div>
+                </div>
+
+            </div>
+
+            <!-- 底部資料來源說明 -->
+            <div class="px-4 py-2.5 bg-slate-950 border-t border-slate-800 text-[11px] text-slate-500 flex items-center justify-between">
+                <span>參考基準：地質調查及礦業管理中心、內政部建築耐震規範</span>
+                <span class="text-slate-400 font-mono">GIS v2.6</span>
+            </div>
+        </aside>
+
+    </main>
+
+    <script>
+        // ==========================================
+        // 1. 完整地質資料庫（軟質層、活動斷層、縣市）
+        // ==========================================
+        const GEOLOGY_DATA = {
+            // --- 軟質層地帶 ---
+            soft_taipei: {
+                category: '軟質層高潛勢區 / 盆地場址效應',
+                badgeClass: 'bg-amber-500/20 text-amber-300 border-amber-500/40',
+                seismicZone: '地震乙區 (盆地放大效應)',
+                title: '台北盆地軟質土層帶',
+                subtitle: '涵蓋範圍：三重、蘆洲、社子、新莊、板橋、大安、松山、信義、內湖等沖積層',
+                softRisk: '高潛勢 (松山層深厚軟弱土層)',
+                faultNear: '山腳斷層 (第一類活動斷層)',
+                geology: '台北盆地由松山層（粉土、黏土與疏鬆砂層交錯，厚度達 40~60 公尺）及景美礫石層構成。地震波傳入鬆軟土層會產生「盆地場址效應」，放大中長週期震波並延長搖晃時間；淡水河與基隆河沿岸高地下水位砂土層具顯著土壤液化潛勢。',
+                checklist: [
+                    '<strong>查詢土壤液化潛勢圖：</strong>輸入精確門牌確認基地是否位於紅色高潛勢區。',
+                    '<strong>基礎深入礫石層：</strong>優先選擇地下室開挖 3 層以上、具備連續壁及基樁貫入「景美礫石層」的建築。',
+                    '<strong>建造年份門檻：</strong>優先挑選 2003 年後取得建照之建物（反映 921 震後大幅修訂的耐震規範）。',
+                    '<strong>避開軟弱底層：</strong>留意一樓無隔間挑高大廳或老舊公寓騎樓結構，避免盆地共振導致底層剪力破壞。'
+                ],
+                focus: { x: -1350, y: -220, scale: 3.8 }
+            },
+            soft_yilan: {
+                category: '軟質層高潛勢區 / 沖積扇平原',
+                badgeClass: 'bg-amber-500/20 text-amber-300 border-amber-500/40',
+                seismicZone: '地震甲區 (高頻強震帶)',
+                title: '宜蘭蘭陽平原軟質沖積層',
+                subtitle: '涵蓋範圍：頭城、礁溪、宜蘭市、羅東、五結、冬山等蘭陽溪沖積扇',
+                softRisk: '高潛勢 (高地下水位砂質沖積層)',
+                faultNear: '沖繩海槽擴張帶 / 蘇澳外海地震帶',
+                geology: '蘭陽平原為三角洲沖積扇，地表下分布厚層全新世鬆散砂土與粉土，且地下水位極高（部分區域距地表僅 1~2 公尺），強震時極易發生土壤液化、噴砂與地表沉陷，同時受外海隱沒帶地震頻繁影響。',
+                checklist: [
+                    '<strong>重視地盤改良與基樁：</strong>透天厝或集合住宅需確認是否施作地盤改良（如擠壓砂樁、高壓噴射灌漿）或深基礎。',
+                    '<strong>檢視周邊排水與沉陷：</strong>觀察鄰近道路、圍牆是否有不均勻沉陷或傾斜現象。',
+                    '<strong>結構對稱性：</strong>選擇平面格局方正、柱樑配置對稱之建築，避免L型或懸挑過大的設計。'
+                ],
+                focus: { x: -1200, y: -350, scale: 3.2 }
+            },
+            soft_taichung: {
+                category: '軟質層中～高潛勢區 / 盆地與海岸平原',
+                badgeClass: 'bg-amber-500/20 text-amber-300 border-amber-500/40',
+                seismicZone: '地震甲區',
+                title: '台中盆地與大甲溪沖積平原軟質帶',
+                subtitle: '涵蓋範圍：清水、梧棲、沙鹿海線沖積平原，以及烏日、大里、霧峰盆地低窪區',
+                softRisk: '中～高潛勢 (海線砂土層液化潛勢高)',
+                faultNear: '車籠埔斷層、大甲斷層、彰化斷層',
+                geology: '台中海線（梧棲、清水等）屬現代海岸沖積砂層，地下水位高，屬土壤液化高潛勢區；台中盆地內部多為卵礫石層（承載力佳），但南側烏日、大里靠近烏溪與旱溪匯流處仍有軟弱粉土與黏土夾層。',
+                checklist: [
+                    '<strong>區分海線與盆地地盤：</strong>海線重劃區購屋應特別確認基礎深度與抗液化設計；盆地東側則須避開斷層禁限建帶。',
+                    '<strong>調閱地質鑽探報告：</strong>要求建商提供基地標準貫入試驗（SPT-N值）報告，確認基礎承載層深度。',
+                    '<strong>確認耐震標章：</strong>優先考慮具備「耐震設計標章」或「耐震施工標章」之建案。'
+                ],
+                focus: { x: -620, y: -620, scale: 3.0 }
+            },
+            soft_changhua: {
+                category: '軟質層高潛勢區 / 濁水溪沖積扇',
+                badgeClass: 'bg-amber-500/20 text-amber-300 border-amber-500/40',
+                seismicZone: '地震甲區',
+                title: '彰化濁水溪沖積扇與沿海軟質層',
+                subtitle: '涵蓋範圍：鹿港、伸港、線西、福興、芳苑、大城、員林及溪湖部分沖積層',
+                softRisk: '極高潛勢 (厚層疏鬆砂土與粉土)',
+                faultNear: '彰化斷層 (第一類活動斷層)',
+                geology: '由濁水溪長期搬運沉積形成廣大沖積扇，沿海與扇央區域地層以全新世細砂與粉土為主，膠結程度差且地下水位高，為全台土壤液化高潛勢面積最廣的縣市之一。',
+                checklist: [
+                    '<strong>避開淺基礎老舊透天：</strong>無地下室的傳統淺基礎建物在強震液化時易發生傾斜，購屋優先挑選有完整筏式基礎或基樁之建物。',
+                    '<strong>確認是否位於彰化斷層帶：</strong>員林、社頭、田中靠八卦山麓一帶須查明是否緊鄰彰化斷層敏感區。',
+                    '<strong>檢查管線與結構裂縫：</strong>勘屋時留意一樓柱頭、樑柱接頭是否有 45 度斜向剪力裂縫。'
+                ],
+                focus: { x: -550, y: -750, scale: 3.0 }
+            },
+            soft_jianan: {
+                category: '軟質層極高潛勢區 / 廣大沖積平原',
+                badgeClass: 'bg-amber-500/20 text-amber-300 border-amber-500/40',
+                seismicZone: '地震甲區',
+                title: '嘉南平原廣大軟弱沖積層',
+                subtitle: '涵蓋範圍：雲林沿海、嘉義東石/布袋/朴子、台南安南/中西/安平/永康/新市等',
+                softRisk: '極高潛勢 (古台江內海與河川沖積層)',
+                faultNear: '梅山斷層、觸口斷層、新化斷層、後甲里斷層',
+                geology: '嘉南平原為古潟湖（台江內海、倒風內海）淤積與曾文溪、八掌溪沖積而成，表層多為極軟弱的粉土質細砂與淤泥層，抗剪強度低。2016 年美濃地震與 1964 年白河地震均在此區引發嚴重土壤液化與軟弱土層震波放大災情。',
+                checklist: [
+                    '<strong>嚴格檢核高潛勢區基礎：</strong>台南安南區、中西區、永康區及嘉義沿海新建案，務必確認採用「深基樁貫入岩盤/堅實砂層」或完整地盤改良。',
+                    '<strong>注意新舊建築法規差異：</strong>2016 年 0206 地震後，台南與嘉義對土壤液化與耐震審查大幅趨嚴，建議優先選擇 2017 年後核發建照之新屋。',
+                    '<strong>避開單邊採光或「軟腳」大樓：</strong>避免購買一樓做為大型商場、大面寬玻璃帷幕且缺乏剪力牆之老舊集合住宅。'
+                ],
+                focus: { x: -450, y: -1050, scale: 2.8 }
+            },
+            soft_kaoping: {
+                category: '軟質層高潛勢區 / 港灣與河口沖積平原',
+                badgeClass: 'bg-amber-500/20 text-amber-300 border-amber-500/40',
+                seismicZone: '地震甲區 / 乙區交界',
+                title: '高屏溪沖積平原與高雄港區軟質層',
+                subtitle: '涵蓋範圍：高雄鹽埕、前金、新興、鼓山、前鎮、林園，以及屏東東港、新園、林邊',
+                softRisk: '高潛勢 (海埔新生地與高屏溪沖積層)',
+                faultNear: '旗山斷層、潮州斷層、鳳山斷層',
+                geology: '高雄舊市區與港區周邊多屬古潟湖淤積與海埔新生地，地下水位高；屏東東港、林邊一帶屬高屏溪與林邊溪沖積平原，細砂層厚且地下水豐富，強震時具明顯液化風險。',
+                checklist: [
+                    '<strong>港區與重劃區基礎檢視：</strong>亞洲新灣區、鹽埕、鼓山低窪區高樓層住宅，應確認連續壁深度是否貫穿軟弱黏土與液化砂層。',
+                    '<strong>屏東沿海注意地層下陷疊加效應：</strong>林邊、東港等地須同時留意基礎高程與防洪排水設計。',
+                    '<strong>檢視地下室滲水與壁體狀況：</strong>看屋時實地巡視地下室最底層連續壁，確認無嚴重滲水、白華或結構裂縫。'
+                ],
+                focus: { x: -550, y: -1350, scale: 2.8 }
+            },
+            soft_huatung: {
+                category: '軟質層沖積帶 / 斷層谷地',
+                badgeClass: 'bg-amber-500/20 text-amber-300 border-amber-500/40',
+                seismicZone: '地震甲區 (最高震度風險帶)',
+                title: '花東縱谷沖積軟質層帶',
+                subtitle: '涵蓋範圍：花蓮市美崙溪口、吉安、壽豐、光復、玉里、池上、關山、台東卑南溪口',
+                softRisk: '中～高潛勢 (河口三角洲與縱谷沖積扇)',
+                faultNear: '花東縱谷斷層系 (米崙、瑞穗、池上斷層等)',
+                geology: '花東縱谷夾於中央山脈與海岸山脈之間，為歐亞板塊與菲律賓海板塊直接碰撞縫合帶。谷地內分布河川沖積扇，部分河口與低窪區具液化潛勢，且直接承受極高頻率、高加速度的近斷層強震衝擊。',
+                checklist: [
+                    '<strong>遠離斷層錯動帶：</strong>購屋前務必比對「活動斷層地質敏感區」，避開距離斷層線 50~100 公尺內的建築。',
+                    '<strong>結構抗震韌性為首要：</strong>此區地震加速度極高，建築應具備高韌性鋼筋混凝土（RC）或鋼骨（SC/SRC）結構，嚴格避免騎樓軟弱層。',
+                    '<strong>檢查歷史震損修復紀錄：</strong>2018、2022、2024 年花東強震後，購買中古屋需確認結構技師安全評估報告。'
+                ],
+                focus: { x: -950, y: -850, scale: 2.6 }
+            },
+
+            // --- 活動斷層帶 ---
+            fault_shanjiao: {
+                category: '第一類活動斷層 (正斷層)',
+                badgeClass: 'bg-red-500/20 text-red-300 border-red-500/40',
+                seismicZone: '地震乙區 (近斷層效應)',
+                title: '山腳斷層帶',
+                subtitle: '經過區域：新北市金山、北投、關渡、五股、泰山、新莊至樹林西緣 (全長約 40 公里)',
+                softRisk: '緊鄰台北盆地西緣軟質層 (雙重風險)',
+                faultNear: '山腳斷層本體 (第一類活動斷層)',
+                geology: '山腳斷層為大台北地區最具威脅性的第一類活動斷層，屬正斷層性質，沿林口台地東緣與台北盆地西側交界延伸。一旦錯動，不僅造成斷層帶地表破裂，更可能引起台北盆地西側地盤沉陷及強烈盆地放大效應。',
+                checklist: [
+                    '<strong>確認是否位於地質敏感區：</strong>五股、泰山、新莊靠林口台地山腳下建案，應查詢是否落入政府公告之活動斷層地質敏感區。',
+                    '<strong>近斷層設計係數：</strong>距離斷層 5 公里內之新建案，應確認結構設計已計入「近斷層調整因子」。',
+                    '<strong>避免跨斷層線建築：</strong>切勿購買基地直接橫跨斷層跡線的物件。'
+                ],
+                focus: { x: -1350, y: -220, scale: 3.8 }
+            },
+            fault_chelungpu: {
+                category: '第一類活動斷層 (逆衝斷層)',
+                badgeClass: 'bg-red-500/20 text-red-300 border-red-500/40',
+                seismicZone: '地震甲區',
+                title: '車籠埔斷層帶',
+                subtitle: '經過區域：苗栗卓蘭、台中豐原、潭子、北屯、太平、霧峰、南投草屯、竹山 (全長約 90 公里)',
+                softRisk: '局部河谷沖積層中度潛勢',
+                faultNear: '車籠埔斷層本體 (1999年921大地震主斷層)',
+                geology: '車籠埔斷層為低角度逆衝斷層，1999 年 921 集集大地震時全線錯動，造成地表垂直抬升 1 至 8 公尺。政府已於斷層兩側劃設「活動斷層地質敏感區」及永久性禁限建綠帶。',
+                checklist: [
+                    '<strong>核對地質敏感區地籍圖：</strong>豐原、潭子、北屯（大坑口）、太平、霧峰沿線購屋，務必調閱地籍資料確認是否位於敏感區內。',
+                    '<strong>注意上盤效應：</strong>逆衝斷層東側（上盤）在地震時地表加速度通常大於西側（下盤），建物耐震等級要求更高。',
+                    '<strong>中古屋需檢視 921 震後補強證明：</strong>若購買 1999 年前興建之建物，須確認是否經結構補強並解除黃/紅單列管。'
+                ],
+                focus: { x: -680, y: -620, scale: 3.0 }
+            },
+            fault_changhua: {
+                category: '第一類活動斷層 (逆衝斷層)',
+                badgeClass: 'bg-red-500/20 text-red-300 border-red-500/40',
+                seismicZone: '地震甲區',
+                title: '彰化斷層帶',
+                subtitle: '經過區域：台中大肚、龍井、彰化市、花壇、大村、員林、社頭、田中、二水 (全長約 85 公里)',
+                softRisk: '西側緊鄰彰化沖積平原高液化潛勢區',
+                faultNear: '彰化斷層本體 (第一類活動斷層)',
+                geology: '彰化斷層沿大肚台地與八卦台地西麓延伸，為中部地區重要的盲斷層與逆衝斷層系統。斷層西側緊接厚層濁水溪沖積平原，具備「近斷層強震」與「高土壤液化」雙重地質風險。',
+                checklist: [
+                    '<strong>八卦山麓與平原交界查核：</strong>彰化市東側、員林百果山腳一帶建案，應確認基地退縮距離與地質安全評估。',
+                    '<strong>強化抗液化基礎設計：</strong>斷層西側平原因地下水位高，建物需具備深基礎或地盤改良。',
+                    '<strong>優先選擇制震/隔震建築：</strong>高樓層住宅若配備制震壁或隔震墊，可有效消減近斷層脈衝波能量。'
+                ],
+                focus: { x: -580, y: -720, scale: 3.0 }
+            },
+            fault_meishan: {
+                category: '第一類活動斷層 (右移斷層)',
+                badgeClass: 'bg-red-500/20 text-red-300 border-red-500/40',
+                seismicZone: '地震甲區',
+                title: '梅山斷層帶',
+                subtitle: '經過區域：嘉義縣梅山鄉、民雄鄉、新港鄉 (全長約 13~25 公里，含盲斷層延伸段)',
+                softRisk: '西段進入嘉南平原高液化潛勢區',
+                faultNear: '梅山斷層本體 (1906年梅山大地震主斷層)',
+                geology: '梅山斷層為右移兼逆移斷層，1906 年曾引發規模 7.1 強震，造成嘉義地區嚴重災情。由於斷層西段隱沒於嘉南平原厚層沖積層下方，具有潛在盲斷層延伸風險。',
+                checklist: [
+                    '<strong>民雄、梅山沿線敏感區查詢：</strong>確認基地是否位於公告之梅山斷層地質敏感區範圍。',
+                    '<strong>重視軟弱土層疊加效應：</strong>民雄、新港一帶地表為沖積土層，需檢視建物基礎深度是否足夠。',
+                    '<strong>老屋耐震評估：</strong>嘉義地區老舊磚造或加強磚造透天抗震力較弱，建議優先選擇鋼筋混凝土（RC）新建物。'
+                ],
+                focus: { x: -500, y: -960, scale: 3.0 }
+            },
+            fault_chukou: {
+                category: '第一類活動斷層 (逆衝斷層)',
+                badgeClass: 'bg-red-500/20 text-red-300 border-red-500/40',
+                seismicZone: '地震甲區',
+                title: '觸口斷層與口宵里斷層帶',
+                subtitle: '經過區域：嘉義番路、中埔、大埔，向南延伸至台南白河、東山、六甲、玉井',
+                softRisk: '西側山麓沖積扇中度潛勢',
+                faultNear: '觸口斷層 / 口宵里斷層',
+                geology: '位於阿里山山脈與嘉南平原交界處，為嘉南地區地震活動最頻繁的構造帶之一，近年中埔、白河與台南山區群震多與此構造系有關。',
+                checklist: [
+                    '<strong>山坡地與順向坡檢核：</strong>鄰近山麓丘陵地帶購屋，除斷層外亦須確認非位於順向坡或土石流潛勢區。',
+                    '<strong>水土保持與擋土牆檢視：</strong>確認社區擋土牆排水孔暢通、無外凸或龜裂現象。'
+                ],
+                focus: { x: -520, y: -1050, scale: 3.0 }
+            },
+            fault_xinhua: {
+                category: '第一類活動斷層 (右移斷層)',
+                badgeClass: 'bg-red-500/20 text-red-300 border-red-500/40',
+                seismicZone: '地震甲區',
+                title: '新化斷層與後甲里斷層帶',
+                subtitle: '經過區域：台南市新化區、永康區、新市區、東區、仁德區',
+                softRisk: '高潛勢 (永康、東區、仁德沖積軟弱層)',
+                faultNear: '新化斷層 (第一類) / 後甲里斷層 (第二類)',
+                geology: '新化斷層呈東北東走向穿越新化與永康交界，1946 年曾引發新化大地震並伴隨嚴重土壤液化；後甲里斷層則位於台南台地東緣，鄰近人口稠密的東區與永康區。',
+                checklist: [
+                    '<strong>南科周邊與永康購屋必查：</strong>新市、永康、新化重劃區推案密集，務必查詢基地與斷層敏感區之距離。',
+                    '<strong>土壤液化與基礎工法雙重確認：</strong>此區同時具備軟弱沖積層特性，高樓層住宅應具備深基樁與高規格連續壁。'
+                ],
+                focus: { x: -460, y: -1180, scale: 3.2 }
+            },
+            fault_huatung: {
+                category: '第一類活動斷層系 (板塊縫合帶)',
+                badgeClass: 'bg-red-500/20 text-red-300 border-red-500/40',
+                seismicZone: '地震甲區 (全台灣最高地震頻率帶)',
+                title: '花東縱谷斷層系 (米崙、瑞穗、池上、利吉斷層)',
+                subtitle: '經過區域：花蓮市、吉安、壽豐、光復、瑞穗、玉里、富里、池上、關山、鹿野、台東市',
+                softRisk: '河口與縱谷沖積扇具中～高液化潛勢',
+                faultNear: '花東縱谷斷層系 (多條第一類活動斷層平行排列)',
+                geology: '花東縱谷為歐亞板塊與菲律賓海板塊的直接碰撞界線，斷層活動速率為全台之冠（部分斷層每年潛移達 2~3 公分），且頻繁發生規模 6.5 以上淺層強震，兼具近斷層劇烈錯動與局部沖積平原液化風險。',
+                checklist: [
+                    '<strong>嚴格避開斷層禁限建與敏感區：</strong>花蓮市美崙斷層沿線、玉里與池上斷層帶，購屋前必須精確比對地質敏感區圖資。',
+                    '<strong>結構耐震等級為最高優先：</strong>選擇具備完整剪力牆系統、柱筋緊密箍筋（135度彎鉤）及耐震標章之建築。',
+                    '<strong>拒絕騎樓軟弱層老屋：</strong>花東歷次強震倒塌建物多為一樓無牆面之騎樓老舊透天或大樓，務必避開此類結構。'
+                ],
+                focus: { x: -950, y: -850, scale: 2.6 }
+            },
+            fault_hukou: {
+                category: '第二類活動斷層',
+                badgeClass: 'bg-orange-500/20 text-orange-300 border-orange-500/40',
+                seismicZone: '地震乙區 / 甲區交界',
+                title: '湖口斷層與新竹斷層帶',
+                subtitle: '經過區域：桃園楊梅、平鎮、新竹湖口、新豐、竹北、新竹市東區',
+                softRisk: '頭前溪沖積平原中低～中度潛勢',
+                faultNear: '新竹斷層 (第一類) / 湖口斷層 (第二類)',
+                geology: '新竹斷層穿越新竹市區與竹科北側邊緣，湖口斷層則沿湖口台地北緣延伸。新竹市與竹北部分區域位於頭前溪沖積層上，雖以卵礫石層為主，但靠近河口與低窪區仍有局部砂質軟弱夾層。',
+                checklist: [
+                    '<strong>竹科與竹北重劃區查核：</strong>確認基地是否位於新竹斷層地質敏感區範圍內。',
+                    '<strong>基礎深入卵礫石層：</strong>頭前溪沿岸高樓層建案應確認基樁或筏式基礎座落於堅實卵礫石層上。'
+                ],
+                focus: { x: -1020, y: -380, scale: 3.2 }
+            },
+            fault_hsinchu: {
+                category: '第一類活動斷層',
+                badgeClass: 'bg-red-500/20 text-red-300 border-red-500/40',
+                seismicZone: '地震甲區',
+                title: '新竹斷層與獅潭斷層帶',
+                subtitle: '經過區域：新竹市東區、香山、竹東、苗栗三灣、獅潭',
+                softRisk: '沿海與河谷局部軟弱土層',
+                faultNear: '新竹斷層 / 獅潭斷層 (1935年新竹-台中地震斷層)',
+                geology: '新竹斷層為逆衝斷層，經新竹市人口密集區；南側獅潭斷層曾於 1935 年關刀山大地震錯動。',
+                checklist: [
+                    '<strong>查詢新竹斷層敏感區：</strong>新竹市東區、十八尖山周邊購屋應比對地質調查中心敏感區圖層。',
+                    '<strong>檢視建物建造年份與結構：</strong>優先選擇 2003 年後耐震新規範時期完工之建築。'
+                ],
+                focus: { x: -950, y: -450, scale: 3.2 }
+            },
+            fault_shitan: {
+                category: '第一類活動斷層',
+                badgeClass: 'bg-red-500/20 text-red-300 border-red-500/40',
+                seismicZone: '地震甲區',
+                title: '獅潭斷層與神卓山斷層帶',
+                subtitle: '經過區域：苗栗縣三灣鄉、獅潭鄉、大湖鄉',
+                softRisk: '低 (多為丘陵岩盤區，河谷局部沖積層)',
+                faultNear: '獅潭斷層 (第一類活動斷層)',
+                geology: '為 1935 年關刀山大地震時產生明顯地表破裂的斷層系統，沿苗栗內陸山區河谷延伸。',
+                checklist: [
+                    '<strong>山區購屋注意邊坡安全：</strong>除斷層帶外，應檢視基地周邊山坡地水土保持與順向坡風險。'
+                ],
+                focus: { x: -850, y: -520, scale: 3.2 }
+            },
+            fault_houjiali: {
+                category: '第二類活動斷層',
+                badgeClass: 'bg-orange-500/20 text-orange-300 border-orange-500/40',
+                seismicZone: '地震甲區',
+                title: '後甲里斷層帶',
+                subtitle: '經過區域：台南市永康區、東區、仁德區',
+                softRisk: '高潛勢 (緊鄰台南沖積平原軟質層)',
+                faultNear: '後甲里斷層 (第二類活動斷層)',
+                geology: '位於台南台地東側邊緣，呈南北走向。雖列為第二類活動斷層，但因穿越台南市人口極度密集的東區與永康區，且周邊伴隨軟弱沖積層，具高度都市防災重要性。',
+                checklist: [
+                    '<strong>高樓層抗震與液化雙重檢核：</strong>東區與永康重劃區購屋，應確認基礎深入承載層並具備完整耐震設計。'
+                ],
+                focus: { x: -460, y: -1180, scale: 3.2 }
+            },
+            fault_qishan: {
+                category: '第一類活動斷層',
+                badgeClass: 'bg-red-500/20 text-red-300 border-red-500/40',
+                seismicZone: '地震甲區',
+                title: '旗山斷層帶',
+                subtitle: '經過區域：高雄市甲仙、杉林、旗山、燕巢、大社、仁武、左營',
+                softRisk: '西側進入高雄沖積平原軟質層',
+                faultNear: '旗山斷層 (第一類活動斷層)',
+                geology: '旗山斷層為高雄地區最重要的活動斷層，由山區向西南延伸至燕巢、大社與仁武一帶，且泥貫入體活動顯著（如燕巢泥火山）。',
+                checklist: [
+                    '<strong>仁武、大社、楠梓購屋查核：</strong>近年北高雄推案熱區靠近旗山斷層西南延伸帶，務必確認基地是否位於地質敏感區。',
+                    '<strong>注意泥岩惡地地質：</strong>燕巢、田寮一帶屬青灰岩（泥岩）地質，遇水易軟化膨脹，基礎需特別加強防水與排水。'
+                ],
+                focus: { x: -550, y: -1300, scale: 3.0 }
+            },
+            fault_chaozhou: {
+                category: '第二類活動斷層',
+                badgeClass: 'bg-orange-500/20 text-orange-300 border-orange-500/40',
+                seismicZone: '地震甲區',
+                title: '潮州斷層帶',
+                subtitle: '經過區域：屏東縣高樹、三地門、瑪家、泰武、來義、春日、枋寮',
+                softRisk: '西側緊鄰屏東沖積平原高液化潛勢區',
+                faultNear: '潮州斷層 (第二類活動斷層)',
+                geology: '潮州斷層為中央山脈西緣與屏東平原的構造界線，地勢落差極大。斷層西側為厚層屏東沖積平原，地下水位高且砂礫層厚。',
+                checklist: [
+                    '<strong>山麓沖積扇基礎檢視：</strong>鄰近山腳地帶購屋需留意土石流潛勢溪流與基礎承載力。'
+                ],
+                focus: { x: -620, y: -1450, scale: 3.0 }
+            },
+            fault_hengchun: {
+                category: '第一類活動斷層',
+                badgeClass: 'bg-red-500/20 text-red-300 border-red-500/40',
+                seismicZone: '地震甲區',
+                title: '恆春斷層帶',
+                subtitle: '經過區域：屏東縣車城鄉、恆春鎮',
+                softRisk: '恆春縱谷平原局部中度液化潛勢',
+                faultNear: '恆春斷層 (第一類活動斷層)',
+                geology: '沿恆春縱谷平原東側延伸，2006 年恆春外海雙主震曾造成恆春鎮內多處建物受損，顯示近斷層與縱谷地形對震波具有明顯影響。',
+                checklist: [
+                    '<strong>避開恆春縱谷東側斷層線：</strong>購屋應查詢地質敏感區並確認建物耐震規範年份。'
+                ],
+                focus: { x: -650, y: -1650, scale: 3.2 }
+            },
+
+            // --- 各縣市綜合資料 (點擊縣市輪廓時顯示) ---
+            taipei: {
+                category: '縣市地質總覽 (都會核心區)',
+                badgeClass: 'bg-sky-500/20 text-sky-300 border-sky-500/40',
+                seismicZone: '地震乙區 (台北盆地特殊震區)',
+                title: '台北市',
+                subtitle: '主要地質特徵：深厚台北盆地軟質沖積層 + 北投/關渡鄰近山腳斷層',
+                softRisk: '高潛勢 (大同、中山、松山、信義、大安、內湖河岸等)',
+                faultNear: '山腳斷層 (經過北投、關渡西緣)',
+                geology: '台北市大部分市區位於台北盆地內，地表下為鬆軟的松山層粉土與砂土，具強烈「盆地場址效應」，中長週期震波放大顯著，且老舊建物比例高。',
+                checklist: [
+                    '<strong>屋齡與結構雙重篩選：</strong>台北市老屋眾多，購屋應優先挑選 2003 年後新規範大樓，若買中古屋務必確認是否通過耐震初評或已都更重建。',
+                    '<strong>查詢土壤液化潛勢：</strong>大安、信義、松山、中山等區局部巷弄屬高潛勢區，高樓層建議選擇有深開挖地下室與基樁之建築。'
+                ]
+            },
+            newtaipei: {
+                category: '縣市地質總覽',
+                badgeClass: 'bg-sky-500/20 text-sky-300 border-sky-500/40',
+                seismicZone: '地震乙區',
+                title: '新北市',
+                subtitle: '主要地質特徵：三重/蘆洲/新莊/板橋深厚軟質層 + 西緣山腳斷層帶',
+                softRisk: '極高潛勢 (三重、蘆洲、新莊、板橋、五股、汐止河岸)',
+                faultNear: '山腳斷層 (貫穿金山、五股、泰山、新莊、樹林)',
+                geology: '新北市橫跨台北盆地軟質沖積層與林口台地邊緣。三重、蘆洲、新莊等地沖積層極厚且地下水位高，同時西側緊鄰第一類活動斷層「山腳斷層」，地質條件差異大。',
+                checklist: [
+                    '<strong>重劃區基礎工法查核：</strong>江翠北側、頭前、副都心、二重疏洪道兩側重劃區，購屋務必確認連續壁深度與基樁是否打入景美礫石層。',
+                    '<strong>泰山、五股、新莊西側避開斷層線：</strong>確認基地與山腳斷層地質敏感區之安全距離。'
+                ]
+            },
+            keelung: {
+                category: '縣市地質總覽',
+                badgeClass: 'bg-sky-500/20 text-sky-300 border-sky-500/40',
+                seismicZone: '地震乙區',
+                title: '基隆市',
+                subtitle: '主要地質特徵：丘陵岩盤地形為主，港區與河谷局部軟弱沖積層',
+                softRisk: '低～局部中度潛勢 (基隆港填海造陸區與基隆河谷)',
+                faultNear: '無第一類活動斷層通過 (受外海地震與山腳斷層遠域影響)',
+                geology: '基隆市多屬第三紀沉積岩丘陵地，岩盤承載力普遍較佳，但市中心港區填海造陸地帶及暖暖、七堵河谷平地具局部軟弱土層。',
+                checklist: [
+                    '<strong>山坡地社區安全檢核：</strong>基隆大型社區多位於山坡地，購屋首要檢視順向坡、擋土牆排水及邊坡監測紀錄。'
+                ]
+            },
+            taoyuan: {
+                category: '縣市地質總覽',
+                badgeClass: 'bg-sky-500/20 text-sky-300 border-sky-500/40',
+                seismicZone: '地震乙區',
+                title: '桃園市',
+                subtitle: '主要地質特徵：紅土礫石台地 (全台地質最穩固區域之一)',
+                softRisk: '極低潛勢 (厚層堅實紅土與卵礫石層)',
+                faultNear: '湖口斷層 (第二類，位於楊梅/平鎮南緣)',
+                geology: '桃園台地由厚層更新世紅土與卵礫石層組成，地盤承載力極高、無盆地放大效應且幾乎無土壤液化風險，為台灣本島地震地質條件最穩定的都會區。',
+                checklist: [
+                    '<strong>地質條件優良，聚焦建物本身品質：</strong>桃園地盤穩固，購屋主要檢視建商施工品質、是否位於埤塘回填區（需確認基礎穩固）以及樓層結構對稱性。'
+                ]
+            },
+            hsinchu: {
+                category: '縣市地質總覽',
+                badgeClass: 'bg-sky-500/20 text-sky-300 border-sky-500/40',
+                seismicZone: '地震甲區 / 乙區交界',
+                title: '新竹縣市',
+                subtitle: '主要地質特徵：頭前溪沖積平原 + 新竹斷層、湖口斷層',
+                softRisk: '低～局部中度潛勢 (竹北西側沿海與頭前溪河口低窪區)',
+                faultNear: '新竹斷層 (第一類)、湖口斷層 (第二類)',
+                geology: '竹北與新竹市主要坐落於頭前溪沖積扇卵礫石層上，承載力良好，但南側有新竹斷層通過，北側有湖口斷層。',
+                checklist: [
+                    '<strong>查詢新竹斷層敏感區：</strong>新竹市東區與竹科周邊購屋，確認是否落入活動斷層敏感區。',
+                    '<strong>沿海與河岸高樓基礎確認：</strong>南寮、竹北西區接近河口處，確認基礎是否貫入卵礫石承載層。'
+                ]
+            },
+            miaoli: {
+                category: '縣市地質總覽',
+                badgeClass: 'bg-sky-500/20 text-sky-300 border-sky-500/40',
+                seismicZone: '地震甲區',
+                title: '苗栗縣',
+                subtitle: '主要地質特徵：丘陵台地與後龍溪/中港溪沖積平原 + 獅潭斷層',
+                softRisk: '局部中度潛勢 (竹南、頭份、後龍沿海沖積平原)',
+                faultNear: '獅潭斷層、神卓山斷層、車籠埔斷層北段',
+                geology: '山線多丘陵岩盤與斷層構造；海線竹南、頭份位於中港溪沖積平原，表層有砂質沖積層。',
+                checklist: [
+                    '<strong>竹南、頭份重劃區基礎檢視：</strong>確認高樓層住宅基礎深度與地下室開挖規模。',
+                    '<strong>山線避開斷層與順向坡：</strong>三義、銅鑼、卓蘭一帶須留意斷層敏感區與邊坡穩定。'
+                ]
+            },
+            taichung: {
+                category: '縣市地質總覽',
+                badgeClass: 'bg-sky-500/20 text-sky-300 border-sky-500/40',
+                seismicZone: '地震甲區',
+                title: '台中市',
+                subtitle: '主要地質特徵：車籠埔斷層帶 + 台中盆地卵礫石層 + 海線軟質沖積平原',
+                softRisk: '海線高潛勢 (清水/梧棲) / 盆地核心低潛勢 (卵礫石層)',
+                faultNear: '車籠埔斷層 (東側)、大甲斷層 & 彰化斷層 (西側)',
+                geology: '台中市呈「東西兩側有斷層、中間盆地為卵礫石、海線為軟弱沖積砂層」的典型三段式地質結構。七期、西屯、北屯西側等地質屬堅實卵礫石層，抗液化能力極佳；海線與大里烏日低窪區則需注意軟弱土層。',
+                checklist: [
+                    '<strong>依區域採取不同檢核策略：</strong>東側（豐原、潭子、大坑、太平、霧峰）嚴查車籠埔斷層敏感區；西側海線（梧棲、清水）嚴查土壤液化與基樁深度。',
+                    '<strong>優先選擇 921 震後新建物：</strong>台中歷經 921 洗禮，2000 年後新建案在抗震與耐震標章普及度上表現較佳。'
+                ]
+            },
+            changhua: {
+                category: '縣市地質總覽',
+                badgeClass: 'bg-sky-500/20 text-sky-300 border-sky-500/40',
+                seismicZone: '地震甲區',
+                title: '彰化縣',
+                subtitle: '主要地質特徵：全縣大面積濁水溪沖積扇軟質層 + 東側彰化斷層',
+                softRisk: '極高潛勢 (全台土壤液化高潛勢面積最廣縣市之一)',
+                faultNear: '彰化斷層 (沿八卦台地西麓貫穿全縣)',
+                geology: '全縣除東側八卦台地外，幾乎全數位於軟弱的濁水溪沖積平原上，地下水位高、細砂層厚，同時東側又有第一類活動斷層彰化斷層經過。',
+                checklist: [
+                    '<strong>基礎工法為購屋第一要件：</strong>務必選擇具筏式基礎、地下室開挖或地盤改良之建築，避免老舊無基礎透天。',
+                    '<strong>東側山腳避開彰化斷層敏感區：</strong>彰化市、花壇、員林、社頭靠山側須核對斷層圖資。'
+                ]
+            },
+            nantou: {
+                category: '縣市地質總覽',
+                badgeClass: 'bg-sky-500/20 text-sky-300 border-sky-500/40',
+                seismicZone: '地震甲區',
+                title: '南投縣',
+                subtitle: '主要地質特徵：山區斷層密集帶與埔里/草屯盆地沖積層',
+                softRisk: '局部中～高潛勢 (埔里盆地、草屯與名間河谷平原)',
+                faultNear: '車籠埔斷層、雙冬斷層、大尖山斷層',
+                geology: '南投為 921 集集大地震震央所在，山區逆衝斷層密集，埔里盆地與草屯鎮部分河谷沖積層則有軟弱土層與場址放大效應。',
+                checklist: [
+                    '<strong>確認 921 震後重建或補強紀錄：</strong>購買 1999 年前建物務必調閱結構安全鑑定證明。',
+                    '<strong>避開斷層敏感區與山崩潛勢區：</strong>草屯、竹山、埔里購屋應查核地質敏感區。'
+                ]
+            },
+            yunlin: {
+                category: '縣市地質總覽',
+                badgeClass: 'bg-sky-500/20 text-sky-300 border-sky-500/40',
+                seismicZone: '地震甲區',
+                title: '雲林縣',
+                subtitle: '主要地質特徵：濁水溪沖積平原軟質層 + 東側大尖山/梅山斷層帶',
+                softRisk: '極高潛勢 (麥寮、台西、口湖、北港、虎尾、斗六局部)',
+                faultNear: '大尖山斷層、梅山斷層 (古坑、斗六東側)',
+                geology: '雲林平原區由厚層疏鬆砂土與粉土構成，且沿海存在地層下陷問題，強震時土壤液化風險極高。',
+                checklist: [
+                    '<strong>重視地盤改良與抗液化基礎：</strong>虎尾高鐵特區、斗六及沿海鄉鎮新建案，應確認基礎設計與地盤承載力。',
+                    '<strong>留意地層下陷區排水與基礎高程：</strong>沿海鄉鎮需確認一樓高程高於周邊道路且無不均勻沉陷。'
+                ]
+            },
+            chiayi: {
+                category: '縣市地質總覽',
+                badgeClass: 'bg-sky-500/20 text-sky-300 border-sky-500/40',
+                seismicZone: '地震甲區',
+                title: '嘉義縣市',
+                subtitle: '主要地質特徵：梅山斷層、觸口斷層 + 西側嘉南軟質沖積平原',
+                softRisk: '高潛勢 (東石、布袋、朴子、太保、民雄、嘉義市西區)',
+                faultNear: '梅山斷層 (第一類)、觸口斷層 (第一類)',
+                geology: '嘉義東側山麓有活躍的梅山與觸口斷層，西側太保、朴子至沿海則為厚層軟弱沖積平原（含高鐵特區與科學園區周邊），兼具近斷層與軟弱土層雙重考驗。',
+                checklist: [
+                    '<strong>太保/高鐵特區與嘉義市西區液化檢核：</strong>重劃區推案快速，務必確認深基樁或地盤改良施工紀錄。',
+                    '<strong>民雄、梅山、中埔查核斷層敏感區：</strong>避開梅山斷層與觸口斷層公告敏感帶。'
+                ]
+            },
+            tainan: {
+                category: '縣市地質總覽',
+                badgeClass: 'bg-sky-500/20 text-sky-300 border-sky-500/40',
+                seismicZone: '地震甲區',
+                title: '台南市',
+                subtitle: '主要地質特徵：古台江內海極軟弱沖積層 + 新化/觸口/後甲里斷層',
+                softRisk: '極高潛勢 (安南、中西、安平、北區、永康、新市、善化)',
+                faultNear: '新化斷層、觸口斷層、後甲里斷層',
+                geology: '台南市區與南科周邊多位於古潟湖與曾文溪沖積平原上，表層粉土質細砂厚且地下水位高，土壤液化潛勢極高；東側山麓則有活躍的斷層帶。',
+                checklist: [
+                    '<strong>優先選擇 2016 年 0206 震後新規範建案：</strong>台南在 2016 年後大幅強化土壤液化與耐震審查，新建案基礎設計普遍較為嚴謹。',
+                    '<strong>確認深基樁貫入深度：</strong>安南區、九份子、安平與永康高樓層住宅，應確認基樁打入堅實砂層或岩盤。',
+                    '<strong>避開老舊騎樓與軟弱底層大樓：</strong>嚴格檢視一樓柱體配置與結構對稱性。'
+                ]
+            },
+            kaohsiung: {
+                category: '縣市地質總覽',
+                badgeClass: 'bg-sky-500/20 text-sky-300 border-sky-500/40',
+                seismicZone: '地震甲區 / 乙區交界',
+                title: '高雄市',
+                subtitle: '主要地質特徵：港區與高屏溪沖積平原軟質層 + 旗山斷層',
+                softRisk: '高潛勢 (鹽埕、鼓山、前金、新興、前鎮、林園、茄萣)',
+                faultNear: '旗山斷層 (第一類)、鳳山斷層',
+                geology: '高雄沿海與舊市區多為古潟湖淤積與海埔新生地，具土壤液化潛勢；北高雄燕巢、大社、仁武一帶則受旗山斷層及泥岩地質影響。',
+                checklist: [
+                    '<strong>港區與市中心高樓連續壁檢視：</strong>亞灣區、美術館、鹽埕周邊大樓需具備深開挖連續壁與完整基樁。',
+                    '<strong>仁武、楠梓、橋頭確認斷層距離：</strong>北高雄重劃區應確認與旗山斷層敏感區之距離。'
+                ]
+            },
+            pingtung: {
+                category: '縣市地質總覽',
+                badgeClass: 'bg-sky-500/20 text-sky-300 border-sky-500/40',
+                seismicZone: '地震甲區',
+                title: '屏東縣',
+                subtitle: '主要地質特徵：高屏溪沖積平原軟質層 + 潮州斷層、恆春斷層',
+                softRisk: '高潛勢 (東港、新園、林邊、佳冬、枋寮沿海沖積層)',
+                faultNear: '潮州斷層 (第二類)、恆春斷層 (第一類)',
+                geology: '屏東平原由高屏溪與東港溪沖積而成，砂礫層厚且地下水位高，沿海鄉鎮土壤液化與地層下陷風險並存；南端恆春半島則受恆春斷層與外海隱沒帶影響。',
+                checklist: [
+                    '<strong>屏東市區與高鐵特區基礎確認：</strong>選擇具備完整筏式基礎或基樁之現代 RC 建築。',
+                    '<strong>沿海鄉鎮留意液化與防洪高程：</strong>東港、林邊購屋應檢視基礎抗液化設計與基地墊高高度。'
+                ]
+            },
+            yilan: {
+                category: '縣市地質總覽',
+                badgeClass: 'bg-sky-500/20 text-sky-300 border-sky-500/40',
+                seismicZone: '地震甲區',
+                title: '宜蘭縣',
+                subtitle: '主要地質特徵：蘭陽平原三角洲軟質沖積層 + 外海頻繁強震帶',
+                softRisk: '極高潛勢 (宜蘭市、羅東、礁溪、五結、冬山、頭城)',
+                faultNear: '沖繩海槽擴張斷層系 / 宜蘭外海地震帶',
+                geology: '蘭陽平原地層鬆軟、地下水位極高，且位處歐亞板塊與沖繩海槽交界，地震頻率極高，土壤液化與地盤沉陷風險顯著。',
+                checklist: [
+                    '<strong>確認地盤改良與深基礎：</strong>購買宜蘭新建透天或大樓，務必確認地基有施作地盤改良或基樁。',
+                    '<strong>避開不規則與單邊挑高建築：</strong>選擇結構方正、柱樑斷面充足之物件。'
+                ]
+            },
+            hualien: {
+                category: '縣市地質總覽',
+                badgeClass: 'bg-sky-500/20 text-sky-300 border-sky-500/40',
+                seismicZone: '地震甲區 (最高震度風險帶)',
+                title: '花蓮縣',
+                subtitle: '主要地質特徵：板塊碰撞前緣 + 米崙/嶺頂/瑞穗/玉里第一類斷層群',
+                softRisk: '中～高潛勢 (美崙溪口、吉安、壽豐、玉里河谷沖積層)',
+                faultNear: '米崙斷層、嶺頂斷層、瑞穗斷層、玉里斷層 (全數為第一類)',
+                geology: '花蓮位於板塊擠壓最前線，全縣縱谷沿線第一類活動斷層密集，近斷層地表加速度與垂直震波極強，且美崙溪口與河川沖積扇具局部液化風險。',
+                checklist: [
+                    '<strong>嚴格查核斷層敏感區：</strong>花蓮市區（米崙斷層帶）、吉安、玉里購屋前，必須精確比對活動斷層地質敏感區。',
+                    '<strong>耐震韌性與結構安全為首要：</strong>優先選擇鋼骨（SC/SRC）或高韌性 RC 新建築，絕對避開騎樓無牆面軟腳蝦老屋。',
+                    '<strong>檢視 2018 與 2024 震後結構安全評估：</strong>購買中古屋需確認無震損未修或列管紀錄。'
+                ]
+            },
+            taitung: {
+                category: '縣市地質總覽',
+                badgeClass: 'bg-sky-500/20 text-sky-300 border-sky-500/40',
+                seismicZone: '地震甲區 (最高震度風險帶)',
+                title: '台東縣',
+                subtitle: '主要地質特徵：池上/鹿野/利吉活動斷層系 + 卑南溪沖積平原',
+                softRisk: '中～高潛勢 (台東市卑南溪口、池上、關山縱谷沖積層)',
+                faultNear: '池上斷層、鹿野斷層、利吉斷層 (第一類活動斷層)',
+                geology: '台東縱谷為板塊縫合帶，池上斷層每年持續潛移，2022 年池上規模 6.8 強震即造成嚴重近斷層破壞；台東市區則位於卑南溪沖積扇上。',
+                checklist: [
+                    '<strong>池上、關山、鹿野避開斷層跡線：</strong>確認基地退縮於活動斷層地質敏感區之外。',
+                    '<strong>結構抗震規範與基礎穩固：</strong>選擇 2003 年後興建、平面格局對稱且基礎穩固之建物。'
+                ]
+            },
+            penghu: {
+                category: '離島地質總覽',
+                badgeClass: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40',
+                seismicZone: '地震乙區 (低震度風險區)',
+                title: '澎湖縣',
+                subtitle: '主要地質特徵：玄武岩方山與海相沉積岩盤 (全台地震風險最低區域之一)',
+                softRisk: '極低潛勢 (玄武岩盤承載力極高，僅填海造陸港區局部軟弱)',
+                faultNear: '無陸上活動斷層通過 (台灣海峽盆地構造相對穩定)',
+                geology: '澎湖群島主要由中新世玄武岩熔岩流與沉積岩構成，地質堅硬穩固，遠離台灣本島板塊碰撞帶，強震發生頻率與震度皆遠低於本島。',
+                checklist: [
+                    '<strong>抗風與防鹽害優於抗震：</strong>澎湖地震風險極低，購屋應重點檢視混凝土防海風鹽害（氯離子含量）、防潮防水及抗強風門窗氣密性。'
+                ]
+            },
+            kinmen: {
+                category: '離島地質總覽',
+                badgeClass: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40',
+                seismicZone: '地震乙區 (低震度風險區)',
+                title: '金門縣',
+                subtitle: '主要地質特徵：花崗片麻岩基盤 (極高承載力穩定地塊)',
+                softRisk: '極低潛勢 (堅硬花崗岩盤，局部濱海砂層低風險)',
+                faultNear: '無第一類活動斷層通過',
+                geology: '金門地質屬於歐亞大陸邊緣古老花崗片麻岩地塊，岩盤極為堅硬穩定，遠離菲律賓海板塊隱沒碰撞帶，地震危害度極低。',
+                checklist: [
+                    '<strong>地質極為穩固：</strong>重點檢視建物防潮、老屋結構維護及混凝土施工品質即可。'
+                ]
+            },
+            matsu: {
+                category: '離島地質總覽',
+                badgeClass: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40',
+                seismicZone: '地震乙區 (低震度風險區)',
+                title: '連江縣 (馬祖)',
+                subtitle: '主要地質特徵：中生代花崗岩與火成岩島嶼 (極高承載力穩定岩盤)',
+                softRisk: '極低潛勢 (岩盤基盤穩固，填海港區局部留意)',
+                faultNear: '無第一類活動斷層通過',
+                geology: '馬祖列島由堅硬花崗岩與流紋岩構成，地殼穩定、抗震能力極佳。',
+                checklist: [
+                    '<strong>山坡地與澳口邊坡檢核：</strong>因島嶼地形陡峭，購屋主要確認建物座落於完整岩盤且邊坡擋土設施穩固。'
+                ]
+            }
+        };
+
+        // ==========================================
+        // 2. 渲染側邊欄詳細資訊與一覽表
+        // ==========================================
+        function renderDetailPanel(key) {
+            const data = GEOLOGY_DATA[key];
+            if (!data) return;
+
+            // 更新 Badge 樣式與文字
+            const badge = document.getElementById('info-category-badge');
+            badge.className = `text-[11px] font-bold px-2.5 py-0.5 rounded-full border ${data.badgeClass}`;
+            badge.textContent = data.category;
+
+            document.getElementById('info-seismic-zone').textContent = data.seismicZone;
+            document.getElementById('info-title').textContent = data.title;
+            document.getElementById('info-subtitle').textContent = data.subtitle;
+            document.getElementById('info-soft-risk').textContent = data.softRisk;
+            document.getElementById('info-fault-near').textContent = data.faultNear;
+            document.getElementById('info-geology').textContent = data.geology;
+
+            // 渲染檢核清單
+            const checklistEl = document.getElementById('info-checklist');
+            checklistEl.innerHTML = data.checklist.map(item => `
+                <li class="flex items-start gap-2">
+                    <i class="ph-fill ph-check-circle text-emerald-400 text-sm shrink-0 mt-0.5"></i>
+                    <span>${item}</span>
+                </li>
+            `).join('');
+
+            // 自動切換回詳細報告分頁
+            switchSideTab('detail');
+        }
+
+        function initSummaryLists() {
+            const softKeys = ['soft_taipei', 'soft_yilan', 'soft_taichung', 'soft_changhua', 'soft_jianan', 'soft_kaoping', 'soft_huatung'];
+            const faultKeys = ['fault_shanjiao', 'fault_chelungpu', 'fault_changhua', 'fault_meishan', 'fault_xinhua', 'fault_qishan', 'fault_huatung'];
+
+            const softContainer = document.getElementById('summary-soft-list');
+            softContainer.innerHTML = softKeys.map(k => {
+                const d = GEOLOGY_DATA[k];
+                return `
+                    <button onclick="selectFeatureFromList('${k}', 'soft-${k.replace('soft_', '')}')" class="w-full text-left p-3 rounded-xl bg-slate-800/50 hover:bg-amber-950/40 border border-slate-700/80 hover:border-amber-500/50 transition group">
+                        <div class="flex items-center justify-between mb-1">
+                            <span class="text-xs font-bold text-amber-300 group-hover:text-amber-200">${d.title}</span>
+                            <span class="text-[10px] px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300">檢視詳情 →</span>
+                        </div>
+                        <p class="text-[11px] text-slate-400 line-clamp-1">${d.subtitle}</p>
+                    </button>
+                `;
+            }).join('');
+
+            const faultContainer = document.getElementById('summary-fault-list');
+            faultContainer.innerHTML = faultKeys.map(k => {
+                const d = GEOLOGY_DATA[k];
+                return `
+                    <button onclick="selectFeatureFromList('${k}', 'fault-${k.replace('fault_', '')}')" class="w-full text-left p-3 rounded-xl bg-slate-800/50 hover:bg-red-950/40 border border-slate-700/80 hover:border-red-500/50 transition group">
+                        <div class="flex items-center justify-between mb-1">
+                            <span class="text-xs font-bold text-red-400 group-hover:text-red-300">${d.title}</span>
+                            <span class="text-[10px] px-1.5 py-0.5 rounded bg-red-500/20 text-red-300">檢視詳情 →</span>
+                        </div>
+                        <p class="text-[11px] text-slate-400 line-clamp-1">${d.subtitle}</p>
+                    </button>
+                `;
+            }).join('');
+        }
+
+        function selectFeatureFromList(dataKey, elementId) {
+            renderDetailPanel(dataKey);
+            highlightSvgElement(document.getElementById(elementId));
+            const data = GEOLOGY_DATA[dataKey];
+            if (data && data.focus) {
+                setMapTransform(data.focus.x, data.focus.y, data.focus.scale);
+            }
+        }
+
+        // ==========================================
+        // 3. 側邊欄分頁切換
+        // ==========================================
+        function switchSideTab(tab) {
+            const detailPanel = document.getElementById('panel-detail');
+            const summaryPanel = document.getElementById('panel-summary');
+            const tabDetail = document.getElementById('tab-detail');
+            const tabSummary = document.getElementById('tab-summary');
+
+            if (tab === 'detail') {
+                detailPanel.classList.remove('hidden');
+                summaryPanel.classList.add('hidden');
+                tabDetail.className = 'flex-1 py-2 px-3 rounded-lg text-xs font-bold bg-slate-800 text-white shadow flex items-center justify-center gap-1.5 transition';
+                tabSummary.className = 'flex-1 py-2 px-3 rounded-lg text-xs font-bold text-slate-400 hover:text-slate-200 hover:bg-slate-800/50 flex items-center justify-center gap-1.5 transition';
+            } else {
+                detailPanel.classList.add('hidden');
+                summaryPanel.classList.remove('hidden');
+                tabSummary.className = 'flex-1 py-2 px-3 rounded-lg text-xs font-bold bg-slate-800 text-white shadow flex items-center justify-center gap-1.5 transition';
+                tabDetail.className = 'flex-1 py-2 px-3 rounded-lg text-xs font-bold text-slate-400 hover:text-slate-200 hover:bg-slate-800/50 flex items-center justify-center gap-1.5 transition';
+            }
+        }
+
+        // ==========================================
+        // 4. 圖層控制與軟質層閃爍切換
+        // ==========================================
+        function toggleLayer(groupId, isVisible) {
+            const el = document.getElementById(groupId);
+            if (el) {
+                el.style.display = isVisible ? 'inline' : 'none';
+            }
+        }
+
+        function toggleSeismicZoneColor(isColored) {
+            const counties = document.querySelectorAll('.county-shape');
+            counties.forEach(c => {
+                const zone = c.getAttribute('data-zone');
+                if (isColored) {
+                    c.setAttribute('fill', zone === 'A' ? '#3b1822' : '#1e293b');
+                } else {
+                    c.setAttribute('fill', '#1e293b');
+                }
+            });
+        }
+
+        let isSoftSoilPulsing = true;
+        function toggleSoftSoilPulse() {
+            isSoftSoilPulsing = !isSoftSoilPulsing;
+            const group = document.getElementById('layer-softsoil-group');
+            const btn = document.getElementById('btn-pulse-soft');
+            if (isSoftSoilPulsing) {
+                group.classList.add('soft-soil-highlight');
+                btn.classList.add('bg-amber-500/20', 'text-amber-300', 'border-amber-500/40');
+                btn.classList.remove('bg-slate-800', 'text-slate-400', 'border-slate-700');
+            } else {
+                group.classList.remove('soft-soil-highlight');
+                btn.classList.remove('bg-amber-500/20', 'text-amber-300', 'border-amber-500/40');
+                btn.classList.add('bg-slate-800', 'text-slate-400', 'border-slate-700');
+            }
+        }
+
+        // ==========================================
+        // 5. 地圖縮放、平移與快速聚焦互動
+        // ==========================================
+        let mapState = {
+            x: 0,
+            y: 0,
+            scale: 1,
+            isDragging: false,
+            startX: 0,
+            startY: 0,
+            hasMoved: false
+        };
+
+        const svgEl = document.getElementById('taiwan-svg');
+        const transformGroup = document.getElementById('map-transform-group');
+
+        function updateTransform(smooth = false) {
+            if (smooth) {
+                transformGroup.style.transition = 'transform 0.45s cubic-bezier(0.22, 1, 0.36, 1)';
+            } else {
+                transformGroup.style.transition = 'none';
+            }
+            transformGroup.setAttribute('transform', `translate(${mapState.x}, ${mapState.y}) scale(${mapState.scale})`);
+        }
+
+        function setMapTransform(x, y, scale) {
+            mapState.x = x;
+            mapState.y = y;
+            mapState.scale = scale;
+            updateTransform(true);
+        }
+
+        function zoomMap(factor) {
+            const newScale = Math.min(Math.max(mapState.scale * factor, 0.8), 6);
+            // 以 SVG 中心點 (300, 410) 為縮放基準
+            const cx = 300;
+            const cy = 410;
+            mapState.x = cx - (cx - mapState.x) * (newScale / mapState.scale);
+            mapState.y = cy - (cy - mapState.y) * (newScale / mapState.scale);
+            mapState.scale = newScale;
+            updateTransform(true);
+        }
+
+        function focusRegion(regionKey) {
+            switch (regionKey) {
+                case 'all':
+                    setMapTransform(0, 0, 1);
+                    break;
+                case 'taipei':
+                    setMapTransform(-1350, -220, 3.8);
+                    renderDetailPanel('soft_taipei');
+                    highlightSvgElement(document.getElementById('soft-taipei'));
+                    break;
+                case 'central':
+                    setMapTransform(-650, -680, 2.9);
+                    renderDetailPanel('fault_chelungpu');
+                    highlightSvgElement(document.getElementById('fault-chelungpu'));
+                    break;
+                case 'jianan':
+                    setMapTransform(-450, -1050, 2.8);
+                    renderDetailPanel('soft_jianan');
+                    highlightSvgElement(document.getElementById('soft-jianan'));
+                    break;
+                case 'east':
+                    setMapTransform(-950, -850, 2.6);
+                    renderDetailPanel('fault_huatung');
+                    highlightSvgElement(document.getElementById('fault-huatung-main'));
+                    break;
+            }
+        }
+
+        // 滑鼠滾輪縮放
+        svgEl.addEventListener('wheel', (e) => {
+            e.preventDefault();
+            const factor = e.deltaY < 0 ? 1.15 : 0.87;
+            const rect = svgEl.getBoundingClientRect();
+            // 轉換滑鼠位置至 SVG viewBox 座標 (600x820)
+            const mouseX = ((e.clientX - rect.left) / rect.width) * 600;
+            const mouseY = ((e.clientY - rect.top) / rect.height) * 820;
+
+            const newScale = Math.min(Math.max(mapState.scale * factor, 0.8), 6);
+            mapState.x = mouseX - (mouseX - mapState.x) * (newScale / mapState.scale);
+            mapState.y = mouseY - (mouseY - mapState.y) * (newScale / mapState.scale);
+            mapState.scale = newScale;
+            updateTransform(false);
+        }, { passive: false });
+
+        // 滑鼠與觸控拖曳平移
+        function startDrag(clientX, clientY) {
+            mapState.isDragging = true;
+            mapState.hasMoved = false;
+            mapState.startX = clientX;
+            mapState.startY = clientY;
+        }
+
+        function moveDrag(clientX, clientY) {
+            if (!mapState.isDragging) return;
+            const rect = svgEl.getBoundingClientRect();
+            const dx = ((clientX - mapState.startX) / rect.width) * 600;
+            const dy = ((clientY - mapState.startY) / rect.height) * 820;
+            if (Math.abs(dx) > 2 || Math.abs(dy) > 2) {
+                mapState.hasMoved = true;
+            }
+            mapState.x += dx;
+            mapState.y += dy;
+            mapState.startX = clientX;
+            mapState.startY = clientY;
+            updateTransform(false);
+        }
+
+        function endDrag() {
+            mapState.isDragging = false;
+        }
+
+        svgEl.addEventListener('mousedown', (e) => startDrag(e.clientX, e.clientY));
+        window.addEventListener('mousemove', (e) => moveDrag(e.clientX, e.clientY));
+        window.addEventListener('mouseup', endDrag);
+
+        svgEl.addEventListener('touchstart', (e) => {
+            if (e.touches.length === 1) {
+                startDrag(e.touches[0].clientX, e.touches[0].clientY);
+            }
+        }, { passive: true });
+        svgEl.addEventListener('touchmove', (e) => {
+            if (e.touches.length === 1) {
+                moveDrag(e.touches[0].clientX, e.touches[0].clientY);
+            }
+        }, { passive: true });
+        svgEl.addEventListener('touchend', endDrag);
+
+        // ==========================================
+        // 6. 地圖物件點擊與懸停 Tooltip 互動
+        // ==========================================
+        function highlightSvgElement(target) {
+            document.querySelectorAll('.active-feature').forEach(el => el.classList.remove('active-feature'));
+            document.querySelectorAll('.active-county').forEach(el => el.classList.remove('active-county'));
+            if (!target) return;
+            if (target.classList.contains('county-shape')) {
+                target.classList.add('active-county');
+            } else {
+                target.classList.add('active-feature');
+            }
+        }
+
+        const tooltip = document.getElementById('map-tooltip');
+        const tooltipTitle = document.getElementById('tooltip-title');
+        const tooltipDesc = document.getElementById('tooltip-desc');
+
+        function attachInteractiveEvents() {
+            const interactiveItems = document.querySelectorAll('.county-shape, .soft-zone, .fault-line');
+            interactiveItems.forEach(item => {
+                // 點擊事件
+                item.addEventListener('click', (e) => {
+                    if (mapState.hasMoved) return; // 拖曳結束時不觸發點擊
+                    e.stopPropagation();
+                    const dataId = item.getAttribute('data-id');
+                    if (dataId && GEOLOGY_DATA[dataId]) {
+                        renderDetailPanel(dataId);
+                        highlightSvgElement(item);
+                    }
+                });
+
+                // 滑鼠懸停顯示 Tooltip
+                item.addEventListener('mousemove', (e) => {
+                    const dataId = item.getAttribute('data-id');
+                    const data = GEOLOGY_DATA[dataId];
+                    if (!data) return;
+
+                    tooltipTitle.textContent = data.title;
+                    tooltipDesc.textContent = data.category + '（點擊檢視詳細報告）';
+                    tooltip.classList.remove('hidden');
+                    tooltip.style.left = `${e.clientX + 14}px`;
+                    tooltip.style.top = `${e.clientY + 14}px`;
+                });
+
+                item.addEventListener('mouseleave', () => {
+                    tooltip.classList.add('hidden');
+                });
+            });
+        }
+
+        // 初始化頁面
+        window.onload = function () {
+            initSummaryLists();
+            attachInteractiveEvents();
+            // 預設高亮台北盆地軟質層
+            highlightSvgElement(document.getElementById('soft-taipei'));
+        };
+    </script>
+</body>
+</html>
